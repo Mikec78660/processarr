@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ProcessArr Node</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo">PN</div>
+      <div class="brand-name">ProcessArr Node</div>
+      <div class="brand-tag" id="nodeNameTag">node</div>
+    </div>
+    <nav class="main-nav" id="nodeNav">
+      <button data-tab="overview" class="active">Overview</button>
+      <button data-tab="settings">Settings</button>
+    </nav>
+    <div class="top-right"><span class="pill" id="nodeStatusPill">loading…</span></div>
+  </header>
+  <main id="view"><div class="empty">Loading node…</div></main>
+  <div id="toast" class="toast"></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

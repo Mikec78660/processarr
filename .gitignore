@@ -1,0 +1,13 @@
+node_modules/
+data/
+config/
+dist/
+*.log
+*.sqlite
+*.db
+*.deb
+.env
+.DS_Store
+processed/
+server.yaml
+node.yaml

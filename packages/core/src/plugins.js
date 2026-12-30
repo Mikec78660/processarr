@@ -1,0 +1,238 @@
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+
+export const BUILTIN_START_CODE = `return {
+  name: 'Start',
+  description: 'Starts a flow and makes the source media file available to the next plugin.',
+  kind: 'start',
+  inputs: [
+    { name: 'label', label: 'Label', type: 'text', default: '', required: false, help: 'Optional label shown in job logs.' }
+  ],
+  outputs: [{ number: 1, label: 'Continue' }],
+  async run(ctx, inputs) {
+    ctx.workingFile = ctx.filePath;
+    ctx.log('Start: ' + ctx.filePath);
+    if (inputs.label) ctx.log('Flow label: ' + inputs.label);
+    return { output: 1 };
+  }
+};`;
+
+export const BUILTIN_COPY_CODE = `return {
+  name: 'Copy File To Folder',
+  description: 'Copies, moves, or hardlinks the working media file into a folder so an Arr app can import it.',
+  kind: 'step',
+  inputs: [
+    { name: 'destFolder', label: 'Destination folder', type: 'text', default: '{{library.importPath}}', required: true, help: 'Folder where finished files are placed (the Arr black-hole watch folder). Use {{library.importPath}} to take the value from the library settings.' },
+    { name: 'mode', label: 'Mode', type: 'select', default: 'copy', options: [
+      { value: 'copy', label: 'Copy' },
+      { value: 'move', label: 'Move' },
+      { value: 'hardlink', label: 'Hardlink (fallback to copy)' }
+    ] },
+    { name: 'overwrite', label: 'Overwrite existing file', type: 'checkbox', default: true },
+    { name: 'preserveSubfolders', label: 'Preserve relative subfolders', type: 'checkbox', default: false }
+  ],
+  outputs: [{ number: 1, label: 'File copied' }],
+  async run(ctx, inputs) {
+    const fs = require('fs');
+    const path = require('path');
+    const src = ctx.workingFile || ctx.filePath;
+    let destValue = String(inputs.destFolder || '');
+    if (!destValue || destValue === '@libraryImportPath') destValue = ctx.libraryImportPath || '';
+    destValue = destValue.replace(/\{\{library\.importPath\}\}/g, ctx.libraryImportPath || '').trim();
+    if (!destValue) throw new Error('Copy plugin needs a destination folder or a library import path');
+    const destRoot = path.resolve(destValue);
+    fs.mkdirSync(destRoot, { recursive: true });
+    let relative = path.basename(src);
+    if (inputs.preserveSubfolders && ctx.librarySourcePath) {
+      const rel = path.relative(ctx.librarySourcePath, src);
+      if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) relative = rel;
+    }
+      const dest = path.join(destRoot, relative);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    if (fs.existsSync(dest) && !inputs.overwrite) throw new Error('Destination already exists: ' + dest);
+    const mode = String(inputs.mode || 'copy');
+    if (mode === 'move') {
+      try { fs.renameSync(src, dest); }
+      catch (e) { fs.copyFileSync(src, dest); fs.unlinkSync(src); }
+    } else if (mode === 'hardlink') {
+      try { fs.linkSync(src, dest); }
+      catch (e) { fs.copyFileSync(src, dest); }
+    } else {
+      fs.copyFileSync(src, dest);
+    }
+    ctx.workingFile = dest;
+    ctx.variables.stagedPath = dest;
+    ctx.progress(90);
+    ctx.log('Copied to ' + dest + ' (' + fs.statSync(dest).size + ' bytes)');
+    return { output: 1 };
+  }
+};`;
+
+export const BUILTIN_END_CODE = `return {
+  name: 'End',
+  description: 'Marks the flow complete. The server then records the job and notifies the Arr app if configured.',
+  kind: 'end',
+  inputs: [],
+  outputs: [{ number: 1, label: 'Done' }],
+  async run(ctx) {
+    ctx.log('Flow complete: ' + (ctx.workingFile || ctx.filePath));
+    return { output: 1 };
+  }
+};`;
+
+export const BUILTIN_PLUGINS = [
+  { id: 'builtin-start', slug: 'start', pluginName: 'start', code: BUILTIN_START_CODE },
+  { id: 'builtin-copy', slug: 'copy-to-folder', pluginName: 'copyToFolder', code: BUILTIN_COPY_CODE },
+  { id: 'builtin-end', slug: 'end', pluginName: 'end', code: BUILTIN_END_CODE }
+];
+
+export function createPluginStubContext() {
+  return {
+    filePath: '',
+    workingFile: '',
+    librarySourcePath: '',
+    variables: {},
+    logs: [],
+    log() {},
+    progress() {}
+  };
+}
+
+function normalizeInput(raw, index) {
+  if (!raw || typeof raw !== 'object') throw new Error(`Input definition ${index + 1} must be an object`);
+  const name = String(raw.name || raw.key || '').trim();
+  if (!name) throw new Error(`Input definition ${index + 1} needs a name`);
+  const type = String(raw.type || 'text');
+  const input = {
+    name,
+    label: String(raw.label || name),
+    type,
+    default: raw.default !== undefined ? raw.default : '',
+    required: raw.required === true,
+    help: raw.help ? String(raw.help) : ''
+  };
+  if (raw.options) {
+    input.options = Array.isArray(raw.options)
+      ? raw.options.map((o) => (typeof o === 'string' ? { value: o, label: o } : { value: String(o.value ?? o.name ?? ''), label: String(o.label ?? o.value ?? o.name ?? '') }))
+      : raw.options;
+  }
+  return input;
+}
+
+function normalizeOutput(raw, index) {
+  if (typeof raw === 'number') return { number: raw, label: `Output ${raw}` };
+  if (!raw || typeof raw !== 'object') return { number: index + 1, label: `Output ${index + 1}` };
+  return {
+    number: Number(raw.number || index + 1),
+    label: String(raw.label || raw.tooltip || `Output ${raw.number || index + 1}`)
+  };
+}
+
+export function normalizePluginMetadata(meta) {
+  if (!meta || typeof meta !== 'object') throw new Error('Plugin code must return an object, or set module.exports to an object');
+  const run = meta.run || meta.process || meta.execute;
+  if (typeof run !== 'function') throw new Error('Plugin object must include a run(ctx, inputs) function');
+  const rawInputs = meta.inputs || meta.settings || [];
+  if (!Array.isArray(rawInputs)) throw new Error('Plugin inputs/settings must be an array');
+  const inputs = rawInputs.map(normalizeInput);
+  const seen = new Set();
+  for (const input of inputs) {
+    if (seen.has(input.name)) throw new Error(`Duplicate input name: ${input.name}`);
+    seen.add(input.name);
+  }
+  const rawOutputs = meta.outputs || [{ number: 1, label: 'Continue' }];
+  if (!Array.isArray(rawOutputs)) throw new Error('Plugin outputs must be an array');
+  const outputs = rawOutputs.map(normalizeOutput);
+  const outNums = new Set();
+  for (const output of outputs) {
+    if (!Number.isFinite(output.number) || output.number < 1) throw new Error('Output numbers must be positive integers');
+    if (outNums.has(output.number)) throw new Error(`Duplicate output number: ${output.number}`);
+    outNums.add(output.number);
+  }
+  const kind = ['start', 'end', 'step'].includes(meta.kind) ? meta.kind : 'step';
+  return {
+    name: String(meta.name || 'Unnamed Plugin').trim() || 'Unnamed Plugin',
+    description: String(meta.description || ''),
+    kind,
+    inputs,
+    outputs,
+    run,
+    meta
+  };
+}
+
+/**
+ * Compile pasted plugin code. The code body must return an object (or assign module.exports)
+ * containing name, inputs/settings, outputs and a run(ctx, inputs) function.
+ */
+export function compilePlugin(code) {
+  if (typeof code !== 'string' || !code.trim()) throw new Error('Plugin code is empty');
+  const moduleObj = { exports: {} };
+  const exportsObj = moduleObj.exports;
+  let factory;
+  try {
+    factory = new Function('require', 'module', 'exports', 'ctx', 'inputs', `'use strict';\n${code}\n`);
+  } catch (e) {
+    throw new Error(`Plugin syntax error: ${e.message}`);
+  }
+  let returned;
+  try {
+    returned = factory(require, moduleObj, exportsObj, createPluginStubContext(), {});
+  } catch (e) {
+    // Code may call helpers during load; surface a useful validation error.
+    if (e && /require is not defined/.test(String(e.message))) {
+      throw new Error(`Plugin load error: ${e.message}`);
+    }
+    throw new Error(`Plugin load error: ${e.message}`);
+  }
+  const candidate = returned && typeof returned === 'object' && (typeof returned.run === 'function' || typeof returned.process === 'function' || typeof returned.execute === 'function' || returned.name)
+    ? returned
+    : moduleObj.exports;
+  return normalizePluginMetadata(candidate);
+}
+
+export function pluginSummary(plugin) {
+  return {
+    name: plugin.name,
+    description: plugin.description || '',
+    kind: plugin.kind || 'step',
+    inputs: plugin.inputs || [],
+    outputs: plugin.outputs || []
+  };
+}
+
+export function resolveInputs(inputDefs, provided) {
+  const values = {};
+  const providedObj = provided && typeof provided === 'object' ? provided : {};
+  for (const def of inputDefs || []) {
+    let value = Object.prototype.hasOwnProperty.call(providedObj, def.name) ? providedObj[def.name] : def.default;
+    if (def.type === 'checkbox') value = value === true || value === 'true' || value === 'on' || value === 1;
+    if (def.type === 'number') {
+      const n = Number(value);
+      value = Number.isFinite(n) ? n : Number(def.default) || 0;
+    }
+    if (def.required && (value === '' || value === undefined || value === null)) {
+      throw new Error(`Plugin "${def.label || def.name}" requires input "${def.name}"`);
+    }
+    values[def.name] = value;
+  }
+  for (const [key, value] of Object.entries(providedObj)) {
+    if (!Object.prototype.hasOwnProperty.call(values, key)) values[key] = value;
+  }
+  return values;
+}
+
+export function getBuiltinPlugins() {
+  return BUILTIN_PLUGINS.map((b) => {
+    const meta = compilePlugin(b.code);
+    return {
+      id: b.id,
+      slug: b.slug,
+      pluginName: b.pluginName,
+      builtin: true,
+      code: b.code,
+      ...pluginSummary(meta)
+    };
+  });
+}

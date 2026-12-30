@@ -1,0 +1,12 @@
+{
+  "name": "@processarr/core",
+  "version": "0.1.0-dev",
+  "private": true,
+  "type": "module",
+  "main": "src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./plugins": "./src/plugins.js",
+    "./flow": "./src/flow.js"
+  }
+}

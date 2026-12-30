@@ -1,0 +1,15 @@
+{
+  "name": "@processarr/server",
+  "version": "0.1.0-dev",
+  "private": true,
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js"
+  },
+  "dependencies": {
+    "@processarr/core": "*",
+    "express": "^4.21.2",
+    "yaml": "^2.6.0"
+  }
+}

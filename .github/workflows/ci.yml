@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    name: Tests and syntax checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run check
+      - run: npm test
+
+  deb-packages:
+    name: Build .deb packages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: bash deploy/debian/build-debs.sh
+      - run: dpkg-deb -I dist/debs/processarr-server_*_all.deb && dpkg-deb -I dist/debs/processarr-node_*_all.deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: processarr-debs
+          path: dist/debs/*.deb
+
+  docker-images:
+    name: Build Docker images
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --target server -t processarr-server:ci .
+      - run: docker build --target node -t processarr-node:ci .

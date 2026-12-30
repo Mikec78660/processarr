@@ -1,0 +1,16 @@
+node_modules
+data
+config
+dist
+.git
+.github
+tests
+docs
+*.log
+*.sqlite
+*.db
+*.deb
+.env
+server.yaml
+node.yaml
+assets

@@ -1,0 +1,22 @@
+{
+  "name": "processarr",
+  "version": "0.1.0-dev",
+  "private": true,
+  "type": "module",
+  "description": "Simple Arr-aware media processing server + node agent",
+  "license": "MIT",
+  "workspaces": [
+    "packages/core",
+    "apps/server",
+    "apps/node"
+  ],
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "start:server": "node apps/server/src/index.js",
+    "start:node": "node apps/node/src/index.js",
+    "check": "for f in packages/core/src/*.js apps/server/src/*.js apps/node/src/*.js apps/server/public/app.js apps/node/public/app.js; do node --check \"$f\" || exit 1; done"
+  },
+  "engines": {
+    "node": ">=22.5"
+  }
+}

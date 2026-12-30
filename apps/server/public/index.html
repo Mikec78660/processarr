@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ProcessArr</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo">PA</div>
+      <div class="brand-name">ProcessArr</div>
+      <div class="brand-tag">Arr-aware media processing</div>
+    </div>
+    <nav class="main-nav" id="mainNav">
+      <button data-tab="dashboard">Dashboard</button>
+      <button data-tab="libraries">Libraries</button>
+      <button data-tab="queue">Queue</button>
+      <button data-tab="flows">Flows</button>
+      <button data-tab="plugins">Plugins</button>
+      <button data-tab="settings">Settings</button>
+    </nav>
+    <div class="top-right"><span class="pill" id="topStatus">loading…</span></div>
+  </header>
+  <main id="view"><div class="empty">Loading ProcessArr…</div></main>
+  <div id="modalRoot"></div>
+  <div id="toast" class="toast"></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

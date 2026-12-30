@@ -1,0 +1,22 @@
+[Unit]
+Description=ProcessArr Server
+Documentation=https://github.com/Mikec78660/processarr
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=processarr
+Group=processarr
+WorkingDirectory=/opt/processarr
+Environment=NODE_ENV=production
+Environment=PROCESSARR_SERVER_CONFIG=/etc/processarr/server.yaml
+Environment=PROCESSARR_DATA_DIR=/var/lib/processarr-server
+EnvironmentFile=-/etc/processarr/server.env
+ExecStart=/usr/bin/node apps/server/src/index.js
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

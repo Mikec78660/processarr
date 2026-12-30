@@ -1,0 +1,24 @@
+[Unit]
+Description=ProcessArr Node
+Documentation=https://github.com/Mikec78660/processarr
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=processarr
+Group=processarr
+SupplementaryGroups=render video
+WorkingDirectory=/opt/processarr
+Environment=NODE_ENV=production
+Environment=PROCESSARR_NODE_CONFIG=/etc/processarr/node.yaml
+Environment=PROCESSARR_DATA_DIR=/var/lib/processarr-node
+Environment=PROCESSARR_FFMPEG=/usr/lib/jellyfin-ffmpeg/ffmpeg
+EnvironmentFile=-/etc/processarr/node.env
+ExecStart=/usr/bin/node apps/node/src/index.js
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
