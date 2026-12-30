@@ -9,5 +9,5 @@ dist/
 .env
 .DS_Store
 processed/
-server.yaml
-node.yaml
+/server.yaml
+/node.yaml

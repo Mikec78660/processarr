@@ -1,0 +1,6 @@
+# ProcessArr server config. Environment variables override these values.
+port: 8787
+host: "0.0.0.0"
+dataDir: "/var/lib/processarr-server"
+scanIntervalSec: 30
+reconcileIntervalSec: 300

@@ -1,0 +1,10 @@
+# ProcessArr node bootstrap config. The connection to the server, GPU selection,
+# concurrent-file limit, node name and pause state are managed in the node WebUI
+# and persisted in /var/lib/processarr-node/node-config.json (these values seed
+# the WebUI on first start).
+name: "processarr-node"
+port: 8788
+host: "0.0.0.0"
+dataDir: "/var/lib/processarr-node"
+pollMs: 2000
+ffmpeg: "/usr/lib/jellyfin-ffmpeg/ffmpeg"
