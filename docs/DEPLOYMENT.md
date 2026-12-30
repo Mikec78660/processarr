@@ -18,9 +18,8 @@ docker compose up -d --build
 ```
 
 4. Open <http://localhost:8787>:
-   - **Settings → Apps:** add Sonarr/Radarr/Lidarr base URL (e.g. `http://radarr:7878`), API key, import folder (e.g. `/media/processarr-import/movies`), torrent folder (e.g. `/media/arr-blackhole/torrents/radarr`). Click **Test**, then **Provision Blackhole**.
-   - **Settings → Library:** add a library: source folder (e.g. `/media/tv`), import folder (`/media/processarr-import/tv`), flow (`Basic copy to import folder`), linked Arr app, enabled, profile sync.
-   - **Settings → Media Management:** confirm the library → flow mapping; toggle profile sync; optionally **Run profile sync now**.
+   - **Settings → Apps:** add Sonarr/Radarr/Lidarr base URL (e.g. `http://radarr:7878`) and API key. Saving a new app runs onboarding automatically: reads its root folders, discovers the qBittorrent category download folder, creates the import/blackhole folders, adds the linked library, provisions the `ProcessArr Blackhole` TorrentBlackhole client and adds the Arr Remote Path Mapping. **Test** checks the API key; **Set up & Provision** re-runs setup after edits. If you leave optional import/torrent fields blank, setup uses `<importRoot>/<media folder>` and `<arrBlackholeRoot>/torrents/<type>`.
+   - **Settings → Library / Media Management:** review the auto-created library (source = download folder, **Arr library** = Arr root folder, import = blackhole watch folder), flow mapping, enabled and profile sync toggles; optionally **Run profile sync now**.
    - **Settings → Node Pairing:** copy the server URL and pair token.
 
 5. Start the bundled node (optional profile) and open <http://localhost:8788>:

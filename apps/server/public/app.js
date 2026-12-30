@@ -238,10 +238,10 @@ async function renderLibrariesTab() {
 }
 function librariesTableHtml(withActions = true) {
   if (!state.libraries.length) return '<div class="panel"><div class="empty">No libraries configured yet. Settings → Library is where libraries are created, just like Sonarr/Radarr.</div></div>';
-  return `<div class="panel"><div class="panel-body tight"><table><thead><tr><th>Name</th><th>Media type</th><th>Source folder</th><th>Import folder</th><th>Flow</th><th>Arr app</th><th>Profile sync</th><th>Enabled</th>${withActions ? '<th></th>' : ''}</tr></thead><tbody>
+  return `<div class="panel"><div class="panel-body tight"><table><thead><tr><th>Name</th><th>Media type</th><th>Source folder</th><th>Arr library</th><th>Import folder</th><th>Flow</th><th>Arr app</th><th>Profile sync</th><th>Enabled</th>${withActions ? '<th></th>' : ''}</tr></thead><tbody>
   ${state.libraries.map((l) => `<tr>
     <td><strong>${esc(l.name)}</strong></td><td>${typeBadge(l.media_type)}</td>
-    <td class="path mono">${esc(l.source_path)}</td><td class="path mono">${esc(l.import_path || '—')}</td>
+    <td class="path mono">${esc(l.source_path)}</td><td class="path mono">${esc(l.arr_root_path || '—')}</td><td class="path mono">${esc(l.import_path || '—')}</td>
     <td>${esc(flowById(l.flow_id)?.name || '⚠ unknown flow')}</td>
     <td>${esc(appById(l.arr_app_id)?.name || '—')}</td>
     <td>${l.profile_sync ? 'on' : 'off'}</td><td>${l.enabled ? 'enabled' : 'disabled'}</td>
@@ -683,7 +683,7 @@ function settingsMediaHtml() {
       ${state.libraries.map((l) => `<tr>
         <td><strong>${esc(l.name)}</strong></td><td>${typeBadge(l.media_type)}</td>
         <td><select data-media-flow="${attr(l.id)}" style="min-width:210px">${state.flows.map((f) => `<option value="${attr(f.id)}" ${f.id === l.flow_id ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select></td>
-        <td class="path mono small">${esc(l.source_path)}<br>→ ${esc(l.import_path || '—')}</td>
+        <td class="path mono small">${esc(l.source_path)}<br>→ ${esc(l.import_path || '—')}${l.arr_root_path ? `<br>Arr ${esc(l.arr_root_path)}` : ''}</td>
         <td>${esc(appById(l.arr_app_id)?.name || '—')}</td>
         <td><label class="check-row"><input type="checkbox" data-media-profile="${attr(l.id)}" ${l.profile_sync ? 'checked' : ''}><span class="small">convert downgrades</span></label></td>
         <td><label class="check-row"><input type="checkbox" data-media-enabled="${attr(l.id)}" ${l.enabled ? 'checked' : ''}><span class="small">enabled</span></label></td>
@@ -691,7 +691,7 @@ function settingsMediaHtml() {
       </tr>`).join('')}</tbody></table></div></div>` : '<div class="panel"><div class="empty">No libraries mapped yet. Add a library and pick the flow that will process it.</div></div>'}`;
 }
 function settingsAppsHtml() {
-  return `<div class="hint-box">Connect Sonarr, Radarr and Lidarr. <strong>Test</strong> checks the API key. <strong>Provision Blackhole</strong> creates (or updates) a <code>TorrentBlackhole</code> download client in the Arr app whose watch folder points to ProcessArr's import folder, so Arr imports finished files automatically.</div>
+  return `<div class="hint-box">Connect Sonarr, Radarr and Lidarr. Adding an app automatically reads its <strong>root folders</strong>, discovers the download client's folder, adds a linked ProcessArr library, creates the import and blackhole folders, provisions a <code>TorrentBlackhole</code> download client, and adds the Arr Remote Path Mapping from downloads to ProcessArr's output folder. <strong>Set up &amp; Provision</strong> re-runs that setup after an edit.</div>
     <div class="btn-row" style="margin-bottom:12px"><button class="btn primary" id="setAppAdd">+ Add App</button></div>
     ${state.apps.length ? `<div class="panel"><div class="panel-body tight"><table><thead><tr><th>App</th><th>Base URL</th><th>Import folder (blackhole watch)</th><th>Torrent folder</th><th>Read only</th><th>Status</th><th>Enabled</th><th></th></tr></thead><tbody>
       ${state.apps.map((a) => `<tr>
@@ -702,7 +702,7 @@ function settingsAppsHtml() {
         <td>${a.read_only ? 'yes' : 'no'}</td>
         <td class="small muted">${esc(a.last_status || 'not tested')}${a.last_tested_at ? `<br>${fmtAgo(a.last_tested_at)}` : ''}</td>
         <td>${a.enabled ? 'enabled' : 'disabled'}</td>
-        <td><div class="btn-row"><button class="btn small" data-app-test="${attr(a.id)}">Test</button><button class="btn small" data-app-provision="${attr(a.id)}">Provision Blackhole</button><button class="btn small" data-app-edit="${attr(a.id)}">Edit</button><button class="btn small danger" data-app-delete="${attr(a.id)}">Delete</button></div></td>
+        <td><div class="btn-row"><button class="btn small" data-app-test="${attr(a.id)}">Test</button><button class="btn small" data-app-provision="${attr(a.id)}">Set up &amp; Provision</button><button class="btn small" data-app-edit="${attr(a.id)}">Edit</button><button class="btn small danger" data-app-delete="${attr(a.id)}">Delete</button></div></td>
       </tr>`).join('')}</tbody></table></div></div>` : '<div class="panel"><div class="empty">No Arr apps connected yet. Add Sonarr, Radarr or Lidarr to enable black-hole import and profile feedback.</div></div>'}`;
 }
 function settingsPairHtml() {
@@ -764,7 +764,13 @@ function bindSettingsHandlers() {
   }));
   view.querySelectorAll('[data-app-provision]').forEach((b) => b.addEventListener('click', async () => {
     b.disabled = true;
-    try { const res = await api(`/api/apps/${b.dataset.appProvision}/provision-blackhole`, { method: 'POST', body: {} }); const r = res.result; toast(`Blackhole ${r.status}: watch folder ${r.watchFolder}`); await refreshBase(); await renderSettingsTab(); } catch (e) { toast(e.message, 'error'); await refreshBase(); await renderSettingsTab(); }
+    try {
+      const res = await api(`/api/apps/${b.dataset.appProvision}/provision-blackhole`, { method: 'POST', body: {} });
+      const r = res.result;
+      const map = r.remoteMapping?.status ? `, mapping ${r.remoteMapping.status}` : '';
+      toast(`Set up: library ${r.libraryId} → ${esc(r.importPath)}${map}`, 'ok');
+      await refreshBase(); await renderSettingsTab();
+    } catch (e) { toast(e.message, 'error'); await refreshBase(); await renderSettingsTab(); }
   }));
   view.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', () => copyText(b.dataset.copy)));
   view.querySelectorAll('[data-copy-token]').forEach((b) => b.addEventListener('click', () => copyText(state.settings.nodePairToken || '')));
@@ -796,15 +802,15 @@ async function copyText(text) {
 function openAppModal(app) {
   modalRoot.innerHTML = `<div class="modal-overlay"><div class="modal"><div class="modal-head"><h2>${app ? 'Edit Arr App' : 'Add Arr App'}</h2><button class="close-x" data-close>×</button></div>
     <form id="appForm"><div class="modal-body">
-      <div class="hint-box">Add the Sonarr, Radarr or Lidarr web UI base URL and API key (Settings → General → Security → API Key in the Arr app). ProcessArr can then provision the Torrent Blackhole download client and read quality profiles for feedback.</div>
+      <div class="hint-box">Add the Sonarr, Radarr or Lidarr web UI base URL and API key (Settings → General → Security → API Key in the Arr app). Saving a new app runs full setup: reads its root folder, finds the download client folder, adds a ProcessArr library, creates the import/blackhole folders, provisions the Torrent Blackhole download client and sets the Arr Remote Path Mapping.</div>
       <div class="form-grid">
         <div class="field"><label>Name <span class="req">*</span></label><input type="text" name="name" value="${attr(app?.name || '')}" required placeholder="Radarr"></div>
         <div class="field"><label>Type</label><select name="type">${['sonarr', 'radarr', 'lidarr'].map((t) => `<option value="${t}" ${(app?.type || 'radarr') === t ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
         <div class="field full"><label>Base URL <span class="req">*</span></label><input type="text" name="baseUrl" value="${attr(app?.base_url || '')}" required placeholder="http://radarr:7878"><div class="help">Include scheme and port; ProcessArr appends /api/v3 (or /api/v1 for Lidarr).</div></div>
         <div class="field full"><label>API key <span class="req">*</span></label><input type="password" name="apiKey" value="${attr(app?.api_key || '')}" required><div class="help">Stored in the server database; sent as X-Api-Key to the Arr API.</div></div>
-        <div class="field full"><label>Import folder (blackhole watch folder)</label><input type="text" name="importPath" value="${attr(app?.import_path || state.settings.importRoot || '/Media/processarr-import')}" placeholder="/Media/processarr-import"><div class="help">Torrent Blackhole's Watch Folder. This must match the library import folder that finished files are copied into.</div></div>
-        <div class="field full"><label>Torrent folder</label><input type="text" name="torrentFolder" value="${attr(app?.torrent_folder || `${state.settings.arrBlackholeRoot || '/Media/arr-blackhole'}/torrents/${app?.type || 'radarr'}`)}"><div class="help">Blackhole Torrent Folder where Arr writes .torrent files for external download clients.</div></div>
-        <div class="field"><label class="check-row"><input type="checkbox" name="readOnly" ${app ? (app.read_only ? 'checked' : '') : 'checked'}> <span>Read-only blackhole</span></label></div>
+        <div class="field full"><label>Import folder (blackhole watch folder)</label><input type="text" name="importPath" value="${attr(app?.import_path || '')}" placeholder="${attr(`${state.settings.importRoot || '/Media/processarr-import'}/tv`)}"><div class="help">Leave blank on a new app and setup picks the default import root + media folder (tv/movies/music). Torrent Blackhole's Watch Folder must match this folder.</div></div>
+        <div class="field full"><label>Torrent folder</label><input type="text" name="torrentFolder" value="${attr(app?.torrent_folder || '')}" placeholder="${attr(`${state.settings.arrBlackholeRoot || '/Media/arr-blackhole'}/torrents/sonarr`)}"><div class="help">Leave blank on a new app and setup picks the Arr blackhole root + torrents/&lt;type&gt;. Created automatically.</div></div>
+        <div class="field"><label class="check-row"><input type="checkbox" name="readOnly" ${app ? (app.read_only ? 'checked' : '') : ''}> <span>Read-only blackhole</span></label></div>
         <div class="field"><label class="check-row"><input type="checkbox" name="enabled" ${app ? (app.enabled ? 'checked' : '') : 'checked'}> <span>Enabled for profile feedback</span></label></div>
       </div>
     </div><div class="modal-foot"><button type="button" class="btn" data-close>Cancel</button><button type="submit" class="btn primary">Save App</button></div></form></div></div>`;
@@ -813,12 +819,16 @@ function openAppModal(app) {
     e.preventDefault();
     const f = new FormData(e.target);
     try {
-      await api('/api/apps', { method: 'POST', body: {
+      const res = await api('/api/apps', { method: 'POST', body: {
         id: app?.id, name: f.get('name'), type: f.get('type'), baseUrl: f.get('baseUrl'), apiKey: f.get('apiKey'),
         importPath: f.get('importPath'), torrentFolder: f.get('torrentFolder'),
         readOnly: f.get('readOnly') === 'on', enabled: f.get('enabled') === 'on'
       } });
-      closeModal(); toast('Arr app saved'); await refreshBase(); await renderSettingsTab();
+      closeModal();
+      if (res.setup?.ok) toast(`App saved and set up: library ${res.setup.libraryId} → ${res.setup.importPath}`, 'ok');
+      else if (res.setup && res.setup.ok === false) toast(`App saved, but setup needs attention: ${res.setup.error}`, 'error');
+      else toast('Arr app saved');
+      await refreshBase(); await renderSettingsTab();
     } catch (err) { toast(err.message, 'error'); }
   });
 }

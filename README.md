@@ -8,9 +8,9 @@ Repository: <https://github.com/Mikec78660/processarr>
 
 - **Server + node architecture.** The server owns the library configuration, flows, plugin definitions, queue, job history, metrics and Arr integrations. Nodes register with a pair token, receive flow/plugin/library definitions pushed by revision, claim jobs and report progress/logs/results.
 - **Node WebUI.** Every node has its own web UI for status, stats, current work with live logs, pause/resume, GPU selection, concurrent-file limit and server connection settings — replacing Tdarr's node YAML settings.
-- **Server WebUI in the style of Sonarr/Radarr.** Settings starts with **Library**, followed by **Media Management** (library → flow mapping and profile feedback), **Apps**, **Node Pairing** and **System**. The dashboard shows real 24-hour job outcomes and space savings instead of Tdarr Pro stats.
-- **Per-library flows and watch folders.** Each library has a source folder that is scanned for media, an import folder that Arr treats as its Torrent Blackhole watch folder, and its own flow.
-- **Arr black-hole import setup.** Add Sonarr, Radarr or Lidarr with its URL + API key; **Test** verifies the connection and **Provision Blackhole** creates/updates a `TorrentBlackhole` download client whose watch folder points at ProcessArr's import folder.
+- **Server WebUI in the style of Sonarr/Radarr.** Navigation runs down a left sidebar (Dashboard, Libraries, Queue, Flows, Plugins, Settings); the node WebUI uses the same sidebar pattern (Overview, Settings). Settings starts with **Library**, followed by **Media Management** (library → flow mapping and profile feedback), **Apps**, **Node Pairing** and **System**. The dashboard shows real 24-hour job outcomes and space savings instead of Tdarr Pro stats.
+- **Per-library flows and watch folders.** Each library has a source folder (the download folder ProcessArr watches), an import folder that Arr treats as its Torrent Blackhole watch folder, its own flow, and the Arr root folder recorded as its **Arr library** location.
+- **Automatic Arr onboarding.** Add Sonarr, Radarr or Lidarr with its URL + API key; ProcessArr reads the Arr root folders, discovers the qBittorrent download-client folder, creates the folders, adds the linked library, provisions a `TorrentBlackhole` download client (`ProcessArr Blackhole`) whose watch folder is ProcessArr's import folder, and adds the Arr Remote Path Mapping from the download folder to the import folder. Existing download-folder files are marked as baseline so only new downloads are processed.
 - **Arr profile feedback.** ProcessArr reads Arr quality profiles and existing media:
   - Profile **downgrade** (e.g. a Radarr movie currently 4K whose profile is now 1080p, or a Lidarr FLAC track whose profile is now 320 kbps MP3) queues a conversion job carrying the target metadata.
   - Profile **upgrade** (e.g. 1080p → 4K) does **not** transcode; ProcessArr asks Arr to run its own upgrade search, leaving upgrade rules in Arr.
@@ -74,9 +74,9 @@ See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for Docker, Proxmox LXC (nesting, b
 | Queue | All jobs with status, progress, node, logs, saved bytes, duration; click **Logs** for full details. |
 | Flows | Flow list + editor. Add steps, paste local plugin code inline, reorder steps, and see a live preview of how each plugin opens with inputs/outputs/settings and code. |
 | Plugins | Built-in and local plugin list with the same plugin preview. |
-| Settings → Library | Create/edit libraries: name, media type, source folder, import folder, flow, Arr app, profile sync, enabled. |
+| Settings → Library | Create/edit libraries: name, media type, source folder, Arr library root, import folder, flow, Arr app, profile sync, enabled. |
 | Settings → Media Management | Library → flow mapping and profile sync toggles inline, plus **Run profile sync now**. |
-| Settings → Apps | Sonarr/Radarr/Lidarr connections: **Test**, **Provision Blackhole**, Edit, Delete. |
+| Settings → Apps | Sonarr/Radarr/Lidarr connections: **Test**, **Set up & Provision** (onboarding + blackhole + Remote Path Mapping + library), Edit, Delete. Adding a new app runs setup automatically. |
 | Settings → Node Pairing | Server URL, pair token (copy/rotate), registered nodes with online/paused state, GPU, concurrency, ffmpeg version, current job and stats. Server starts with zero nodes. |
 | Settings → System | Server name, profile feedback on/off, scan/reconcile intervals, default import root, Arr blackhole root. |
 
@@ -109,7 +109,7 @@ The built-in **Copy File To Folder** plugin accepts a `destFolder`; `{{library.i
 
 ## Arr integration summary
 
-- **Import setup:** `Provision Blackhole` calls Arr's download client schema for `TorrentBlackhole`, creates a client named `ProcessArr Blackhole` with `watchFolder` = the app's import folder, `torrentFolder` = blackhole torrent folder, `readOnly` from the app settings, and is idempotent (second call returns `already_configured`, path changes update in place).
+- **Import setup:** adding an Arr app or clicking **Set up & Provision** runs onboarding: reads root folders, finds the qBittorrent category download folder, creates the folders, writes the app folders, provisions a `TorrentBlackhole` client named `ProcessArr Blackhole` (`watchFolder` = ProcessArr import folder, `torrentFolder` = blackhole torrent folder, `readOnly` = false), creates/updates the linked ProcessArr library, and adds the Arr Remote Path Mapping from download folder → import folder. Idempotent: a second run returns `already_configured`/`updated`.
 - **Profile feedback:** the server polls enabled Arr apps on the reconcile interval:
   - Video: compares the file's quality resolution (nested Arr `quality.quality.resolution`, fallback mediaInfo) with the item's profile cutoff resolution. Lower target → conversion job; higher target → Arr search command (`SeriesSearch` / `MoviesSearch`); equal → nothing.
   - Music: maps Lidarr profile cutoff groups to a target (Lossless group → FLAC; High Quality Lossy → MP3-320, etc.) and compares current track quality (`FLAC`, `MP3-320`, …). Lower/equal-format lower bitrate → conversion; higher → `ArtistSearch`.

@@ -20,21 +20,21 @@
 html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: "Segoe UI", Roboto, Helvetica, Arial, sans-serif; font-size: 14px; line-height: 1.45; }
 a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
-.topbar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 22px; height: 60px; padding: 0 22px; background: #0b0e14; border-bottom: 2px solid var(--accent); box-shadow: 0 2px 12px rgba(0,0,0,.4); }
-.brand { display: flex; align-items: center; gap: 10px; min-width: 210px; }
+.topbar { position: fixed; top: 0; left: 0; bottom: 0; z-index: 20; display: flex; flex-direction: column; align-items: stretch; gap: 0; width: 240px; height: auto; padding: 18px 10px 12px; background: #0b0e14; border-right: 2px solid var(--accent); border-bottom: 0; box-shadow: 2px 0 12px rgba(0,0,0,.4); overflow-y: auto; }
+.brand { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; min-width: 0; padding: 0 10px 16px; margin-bottom: 12px; border-bottom: 1px solid var(--border); }
 .logo { width: 32px; height: 32px; border-radius: 7px; background: linear-gradient(135deg, #3b9ddb, #2b6fb5); color: #fff; font-weight: 700; display: grid; place-items: center; font-size: 13px; letter-spacing: .5px; }
 .brand-name { font-size: 19px; font-weight: 700; letter-spacing: .3px; }
 .brand-tag { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .8px; margin-left: 4px; }
-.main-nav { display: flex; height: 100%; gap: 2px; flex: 1; }
-.main-nav button { background: transparent; border: 0; color: var(--muted); height: 100%; padding: 0 16px; font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .5px; cursor: pointer; border-bottom: 3px solid transparent; margin-bottom: -2px; }
-.main-nav button:hover { color: var(--text); background: rgba(255,255,255,.03); }
-.main-nav button.active { color: #fff; border-bottom-color: var(--accent); background: rgba(59,157,219,.10); }
-.top-right { display: flex; align-items: center; gap: 10px; }
+.main-nav { display: flex; flex-direction: column; height: auto; gap: 2px; flex: 1; width: 100%; }
+.main-nav button { background: transparent; border: 0; border-left: 3px solid transparent; border-radius: 4px; color: var(--muted); width: 100%; height: auto; padding: 10px 12px; text-align: left; font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .5px; cursor: pointer; margin: 0; }
+.main-nav button:hover { color: var(--text); background: rgba(255,255,255,.04); }
+.main-nav button.active { color: #fff; border-left-color: var(--accent); background: rgba(59,157,219,.16); }
+.top-right { display: flex; align-items: center; justify-content: flex-start; gap: 10px; margin-top: auto; width: 100%; padding: 14px 10px 0; border-top: 1px solid var(--border); }
 .pill { padding: 3px 9px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--border); color: var(--muted); font-size: 12px; white-space: nowrap; }
 .pill.green { color: #b7f0d2; border-color: #256b48; background: #123327; }
 .pill.amber { color: #f5dca6; border-color: #6c5022; background: #332810; }
 .pill.red { color: #f4c2c2; border-color: #6d2d2d; background: #351919; }
-main { max-width: 1340px; margin: 0 auto; padding: 22px 22px 60px; }
+main { margin-left: 240px; max-width: 1340px; padding: 22px 26px 60px; }
 .page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
 .page-head h1 { margin: 0 0 2px; font-size: 22px; font-weight: 650; letter-spacing: .2px; }
 .page-head p { margin: 0; color: var(--muted); font-size: 13px; }
@@ -147,9 +147,8 @@ pre.code { background: #0a0e15; border: 1px solid var(--border); border-radius: 
 .inline-form { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
 .inline-form .field { min-width: 150px; flex: 1; }
 @media (max-width: 900px) {
-  .topbar { flex-wrap: wrap; height: auto; padding: 10px 14px; gap: 8px; }
-  .main-nav { order: 3; width: 100%; overflow-x: auto; height: 44px; }
-  main { padding: 14px; }
+  .topbar { width: 200px; padding: 14px 8px 10px; }
+  main { margin-left: 200px; padding: 16px 14px 60px; }
   .form-grid, .subgrid, .preview-grid { grid-template-columns: 1fr; }
   .brand-tag { display: none; }
 }

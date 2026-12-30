@@ -38,6 +38,7 @@ export class Store {
       CREATE TABLE IF NOT EXISTS libraries (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, media_type TEXT NOT NULL,
         source_path TEXT NOT NULL, import_path TEXT NOT NULL DEFAULT '',
+        arr_root_path TEXT NOT NULL DEFAULT '',
         flow_id TEXT NOT NULL DEFAULT '', arr_app_id TEXT NOT NULL DEFAULT '',
         enabled INTEGER NOT NULL DEFAULT 1, profile_sync INTEGER NOT NULL DEFAULT 1,
         created_at TEXT NOT NULL, updated_at TEXT NOT NULL
@@ -85,6 +86,8 @@ export class Store {
       CREATE INDEX IF NOT EXISTS idx_jobs_file ON jobs(file_path, status);
       CREATE INDEX IF NOT EXISTS idx_profile_events_status ON profile_events(status, updated_at);
     `);
+    // Older databases created before Arr onboarding support need the Arr root path column.
+    try { this.db.exec("ALTER TABLE libraries ADD COLUMN arr_root_path TEXT NOT NULL DEFAULT ''"); } catch (e) { /* column already exists */ }
   }
 
   seed() {
@@ -195,6 +198,7 @@ export class Store {
       media_type: String(input.mediaType || cur?.media_type || 'movies').toLowerCase(),
       source_path: String(input.sourcePath ?? cur?.source_path ?? '').trim(),
       import_path: String(input.importPath ?? cur?.import_path ?? this.getSetting('importRoot', '')).trim(),
+      arr_root_path: String(input.arrRootPath ?? cur?.arr_root_path ?? '').trim(),
       flow_id: String(input.flowId ?? cur?.flow_id ?? '').trim(),
       arr_app_id: String(input.arrAppId ?? cur?.arr_app_id ?? '').trim(),
       enabled: input.enabled !== undefined ? (input.enabled ? 1 : 0) : (cur?.enabled ?? 1),
@@ -206,11 +210,11 @@ export class Store {
     if (!rec.flow_id) throw new Error('Library flow is required');
     if (!this.getFlow(rec.flow_id)) throw new Error('Selected flow does not exist');
     if (cur) {
-      this.db.prepare(`UPDATE libraries SET name=?, media_type=?, source_path=?, import_path=?, flow_id=?, arr_app_id=?, enabled=?, profile_sync=?, updated_at=? WHERE id=?`).run(
-        rec.name, rec.media_type, rec.source_path, rec.import_path, rec.flow_id, rec.arr_app_id, rec.enabled, rec.profile_sync, now, rec.id);
+      this.db.prepare(`UPDATE libraries SET name=?, media_type=?, source_path=?, import_path=?, arr_root_path=?, flow_id=?, arr_app_id=?, enabled=?, profile_sync=?, updated_at=? WHERE id=?`).run(
+        rec.name, rec.media_type, rec.source_path, rec.import_path, rec.arr_root_path, rec.flow_id, rec.arr_app_id, rec.enabled, rec.profile_sync, now, rec.id);
     } else {
-      this.db.prepare(`INSERT INTO libraries (id, name, media_type, source_path, import_path, flow_id, arr_app_id, enabled, profile_sync, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(
-        rec.id, rec.name, rec.media_type, rec.source_path, rec.import_path, rec.flow_id, rec.arr_app_id, rec.enabled, rec.profile_sync, now, now);
+      this.db.prepare(`INSERT INTO libraries (id, name, media_type, source_path, import_path, arr_root_path, flow_id, arr_app_id, enabled, profile_sync, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+        rec.id, rec.name, rec.media_type, rec.source_path, rec.import_path, rec.arr_root_path, rec.flow_id, rec.arr_app_id, rec.enabled, rec.profile_sync, now, now);
     }
     this.bumpRevision();
     return this.getLibrary(rec.id);

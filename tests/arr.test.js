@@ -11,6 +11,7 @@ import {
   decideAudioAction, lidarrProfileTarget, lidarrCurrentFromTrackfile
 } from '../apps/server/src/arr.js';
 import { reconcileProfileFeedback } from '../apps/server/src/reconciler.js';
+import { onboardApp } from '../apps/server/src/onboarding.js';
 import { loadServerConfig } from '../apps/server/src/config.js';
 
 function tmpDir() { return fs.mkdtempSync(path.join(os.tmpdir(), 'processarr-arr-')); }
@@ -30,7 +31,8 @@ function fakeArrState() {
   return {
     system: { appName: 'Radarr', version: '5.0.0' },
     profiles: [], lidarrProfiles: [], movies: [], series: [], episodeFiles: {}, artists: [], trackfiles: {},
-    clients: [], commands: [], lastApiKey: '', nextClientId: 10
+    clients: [], commands: [], lastApiKey: '', nextClientId: 10,
+    rootFolders: [], remoteMappings: [], nextMappingId: 20
   };
 }
 async function startFakeArr(state) {
@@ -52,6 +54,18 @@ async function startFakeArr(state) {
     if (idx === -1) return res.status(404).json({ message: 'not found' });
     state.clients[idx] = { ...req.body, id: Number(req.params.id) };
     ok(res, state.clients[idx]);
+  });
+  app.get('/api/v3/rootfolder', (req, res) => ok(res, state.rootFolders));
+  app.get('/api/v3/remotepathmapping', (req, res) => ok(res, state.remoteMappings));
+  app.post('/api/v3/remotepathmapping', (req, res) => {
+    const mapping = { ...req.body, id: state.nextMappingId++ };
+    state.remoteMappings.push(mapping); res.status(201); ok(res, mapping);
+  });
+  app.put('/api/v3/remotepathmapping/:id', (req, res) => {
+    const idx = state.remoteMappings.findIndex((m) => String(m.id) === String(req.params.id));
+    if (idx === -1) return res.status(404).json({ message: 'not found' });
+    state.remoteMappings[idx] = { ...req.body, id: Number(req.params.id) };
+    ok(res, state.remoteMappings[idx]);
   });
   app.get('/api/v3/movie', (req, res) => ok(res, state.movies));
   app.get('/api/v3/series', (req, res) => ok(res, state.series));
@@ -143,6 +157,80 @@ test('test connection and idempotent Torrent Blackhole provisioning', async () =
     const fields2 = Object.fromEntries(state.clients[0].fields.map((f) => [f.name, f.value]));
     assert.equal(fields2.watchFolder, '/Media/import-v2');
   } finally { await fake.close(); }
+});
+
+test('Arr onboarding reads root folder, creates ProcessArr library/folders, provisions Blackhole and Remote Path Mapping', async () => {
+  const dir = tmpDir();
+  const state = fakeArrState();
+  state.system = { appName: 'Sonarr', version: '4.0.0' };
+  state.rootFolders = [{ id: 1, path: '/media/tv/Archive' }, { id: 2, path: '/media/tv' }];
+  state.clients = [{
+    id: 3, name: 'qbittorrent-nox', implementation: 'QBittorrent', enable: true,
+    fields: [
+      { name: 'host', value: '127.0.0.1' }, { name: 'port', value: 1 },
+      { name: 'username', value: 'u' }, { name: 'password', value: 'p' },
+      { name: 'tvCategory', value: 'sonarr' }, { name: 'useSsl', value: false }
+    ]
+  }];
+  const fake = await startFakeArr(state);
+  const config = loadServerConfig('');
+  config.dataDir = path.join(dir, 'data');
+  const store = new Store(config);
+  try {
+    const download = path.join(dir, 'downloads', 'sonarr');
+    const importRoot = path.join(dir, 'import');
+    const blackholeRoot = path.join(dir, 'blackhole');
+    fs.mkdirSync(download, { recursive: true });
+    fs.writeFileSync(path.join(download, 'pre-existing.mkv'), 'old-download');
+    const appRec = store.saveApp(null, { name: 'Sonarr', type: 'sonarr', baseUrl: fake.url, apiKey: 'key', enabled: true });
+    const result = await onboardApp(store, appRec, { importRoot, arrBlackholeRoot: blackholeRoot }, {
+      downloadFolder: download
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.rootFolder, '/media/tv');
+    assert.deepEqual(result.rootFolders, ['/media/tv/Archive', '/media/tv']);
+    assert.equal(result.downloadFolder, download);
+    assert.equal(result.baselineFiles, 1);
+    assert.equal(result.importPath, path.join(importRoot, 'tv'));
+    assert.equal(result.torrentFolder, path.join(blackholeRoot, 'torrents', 'sonarr'));
+    assert.ok(fs.existsSync(download));
+    assert.ok(fs.existsSync(result.importPath));
+    assert.ok(fs.existsSync(result.torrentFolder));
+
+    const savedApp = store.getApp(appRec.id);
+    assert.equal(savedApp.import_path, result.importPath);
+    assert.equal(savedApp.torrent_folder, result.torrentFolder);
+    assert.equal(savedApp.read_only, 0);
+
+    const library = store.getLibrary(result.libraryId);
+    assert.equal(library.source_path, download);
+    assert.equal(library.arr_root_path, '/media/tv');
+    assert.equal(library.import_path, result.importPath);
+    assert.equal(library.arr_app_id, appRec.id);
+    assert.equal(library.media_type, 'tv');
+    assert.equal(library.flow_id, 'flow_basic_copy');
+    assert.equal(library.enabled, 1);
+    assert.equal(library.profile_sync, 1);
+
+    const blackhole = state.clients.find((c) => c.implementation === 'TorrentBlackhole');
+    const fields = Object.fromEntries(blackhole.fields.map((f) => [f.name, f.value]));
+    assert.equal(fields.watchFolder, result.importPath);
+    assert.equal(fields.torrentFolder, result.torrentFolder);
+    assert.equal(fields.readOnly, false);
+
+    assert.equal(result.remoteMapping.status, 'configured');
+    assert.equal(state.remoteMappings.length, 1);
+    assert.equal(state.remoteMappings[0].host, '127.0.0.1');
+    assert.equal(state.remoteMappings[0].remotePath, download + '/');
+    assert.equal(state.remoteMappings[0].localPath, result.importPath + '/');
+
+    const second = await onboardApp(store, appRec, { importRoot, arrBlackholeRoot: blackholeRoot }, { downloadFolder: download });
+    assert.equal(second.blackhole.status, 'already_configured');
+    assert.equal(second.remoteMapping.status, 'updated');
+    assert.equal(state.clients.filter((c) => c.implementation === 'TorrentBlackhole').length, 1);
+    assert.equal(state.remoteMappings.length, 1);
+    assert.equal(store.listLibraries().length, 1);
+  } finally { await fake.close(); store.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('Radarr profile downgrade queues conversion, upgrade sends Arr search, no duplicates', async () => {

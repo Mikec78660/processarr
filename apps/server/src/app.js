@@ -3,7 +3,8 @@ import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compilePlugin, resolveInputs, validateFlow, pluginSummary } from '@processarr/core';
-import { testAppConnection, provisionBlackhole } from './arr.js';
+import { testAppConnection } from './arr.js';
+import { onboardApp } from './onboarding.js';
 import { reconcileProfileFeedback } from './reconciler.js';
 import { scanLibraries } from './scanner.js';
 
@@ -87,8 +88,21 @@ export function createServerApp({ config, store }) {
   app.get('/api/apps', wrap(async (req, res) => res.json({ ok: true, apps: store.listApps() })));
   app.post('/api/apps', wrap(async (req, res) => {
     try {
-      const saved = store.saveApp(req.body?.id || null, req.body || {});
-      res.json({ ok: true, app: saved });
+      const isNew = !req.body?.id;
+      let saved = store.saveApp(req.body?.id || null, req.body || {});
+      let setup = null;
+      if (saved.enabled && req.body?.autoSetup !== false && isNew) {
+        try {
+          setup = await onboardApp(store, saved, store.getSettings(), req.body?.setupOptions || {});
+          store.setAppStatus(saved.id, `Set up: library ${setup.libraryId}, import ${setup.importPath}`);
+          saved = store.getApp(saved.id);
+        } catch (e) {
+          setup = { ok: false, error: e.message };
+          store.setAppStatus(saved.id, `Setup failed: ${e.message}`);
+          saved = store.getApp(saved.id);
+        }
+      }
+      res.json({ ok: true, app: saved, setup });
     } catch (e) { bad(res, e.message); }
   }));
   app.delete('/api/apps/:id', wrap(async (req, res) => {
@@ -111,11 +125,11 @@ export function createServerApp({ config, store }) {
     const appRec = store.getApp(req.params.id);
     if (!appRec) return bad(res, 'App not found', 404);
     try {
-      const result = await provisionBlackhole(appRec, store.getSettings(), req.body || {});
-      store.setAppStatus(appRec.id, `Blackhole ${result.status}: ${result.watchFolder}`);
+      const result = await onboardApp(store, appRec, store.getSettings(), req.body || {});
+      store.setAppStatus(appRec.id, `Set up: library ${result.libraryId}, import ${result.importPath}`);
       res.json({ ok: true, result });
     } catch (e) {
-      store.setAppStatus(appRec.id, `Blackhole failed: ${e.message}`);
+      store.setAppStatus(appRec.id, `Provision/setup failed: ${e.message}`);
       res.json({ ok: false, error: e.message });
     }
   }));

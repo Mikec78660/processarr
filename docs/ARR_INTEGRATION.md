@@ -2,10 +2,27 @@
 
 ProcessArr talks to Sonarr/Radarr via `/api/v3` and Lidarr via `/api/v1`, authenticating with `X-Api-Key` from each app's connection settings. Two features use those APIs:
 
-1. **Import setup via a Torrent Blackhole download client** (per app, manual "Provision Blackhole" button, idempotent).
+1. **App onboarding / import setup** — reading root folders and download-client settings, adding a ProcessArr library, provisioning a Torrent Blackhole download client and adding an Arr Remote Path Mapping (idempotent).
 2. **Quality profile feedback** (periodic reconcile, per library with profile sync enabled).
 
-## 1. Torrent Blackhole provisioning
+## 1. App onboarding and Torrent Blackhole provisioning
+
+Saving a new Arr app runs `onboardApp()` (`apps/server/src/onboarding.js`); **Set up & Provision** in the Apps table re-runs it after an edit. It performs:
+
+1. `GET <base>/rootfolder` and selects the base library root (the shortest root, skipping nested `<root>/Archive` folders). Example on the live Sonarr: `/Media/TV/Archive` and `/Media/TV` → `/Media/TV`.
+2. Finds the enabled `QBittorrent` download client (`GET <base>/downloadclient`), reads its media category (`tvCategory`, `movieCategory` or `musicCategory`), and queries qBittorrent's `/api/v2/torrents/categories` to read that category's `savePath` (falling back to default `save_path`). Example: category `sonarr` → `/Scratch/sonarr`. If the lookup fails, it falls back to `/Scratch/<appType>` and returns a warning.
+3. Resolves folders:
+   - **Download folder / library source**: qBittorrent category save path, e.g. `/Scratch/sonarr`. This is the folder ProcessArr watches.
+   - **Import folder / library import and blackhole watch folder**: `<importRoot>/<tv|movies|music>`, e.g. `/Scratch/import/tv`.
+   - **Blackhole torrent folder**: `<arrBlackholeRoot>/torrents/<appType>`, e.g. `/Scratch/arr-blackhole/torrents/sonarr`.
+   - Creates all three directories (0777 when permitted).
+4. Updates the app record with `import_path`, `torrent_folder` and `read_only=false`.
+5. Runs Torrent Blackhole provisioning (below).
+6. Creates or updates one ProcessArr library linked to the app: `source_path` = download folder, `arr_root_path` = Arr root folder (`/Media/TV`), `import_path` = import folder, flow = `flow_basic_copy` (or the first available flow), `profile_sync=1`, `enabled=1`. The library record stores the Arr library location in `arr_root_path` so profile feedback can resolve Arr file paths and the UI shows it.
+7. Adds/updates the Arr Remote Path Mapping: host = download client host (`qbittorrent-nox.lan`), remotePath = download folder with trailing slash (`/Scratch/sonarr/`), localPath = ProcessArr import folder with trailing slash (`/Scratch/import/tv/`). Then Sonarr's qBittorrent queue path `/Scratch/sonarr/file.mkv` resolves to the processed file at `/Scratch/import/tv/file.mkv`.
+8. Marks media files already present in the download folder as baseline `processed_files` rows (unless `setupOptions.skipExisting === false`), so the scanner starts watching **new** downloads instead of re-copying the existing backlog into the Arr import folder.
+
+### Torrent Blackhole provisioning details
 
 `provisionBlackhole()` in `apps/server/src/arr.js`:
 
@@ -19,7 +36,7 @@ ProcessArr talks to Sonarr/Radarr via `/api/v3` and Lidarr via `/api/v1`, authen
 | `watchFolder` | app's `importPath` setting, or default `importRoot` |
 | `saveMagnetFiles` | `false` |
 | `magnetFileExtension` | `.magnet` |
-| `readOnly` | app's "Read-only blackhole" setting (default true) |
+| `readOnly` | app's "Read-only blackhole" setting (onboarding sets false so Arr can consume/import output) |
 
 Other schema fields retain the schema's default value. Payload also sets `enable: true`, `name: 'ProcessArr Blackhole'`, `implementationName`, `implementation`, `configContract`, `infoLink`, `protocol`, `priority`.
 
@@ -28,18 +45,21 @@ Other schema fields retain the schema's default value. Payload also sets `enable
    - Differences → `PUT <base>/downloadclient/<id>` → `{status: 'updated'}`.
    - None → `POST <base>/downloadclient` → `{status: 'configured'}`.
 
-The server stores the outcome in the app's `last_status` (`Blackhole configured: /path`, etc.) and the UI toast reports status + watch folder. Test connection uses `<base>/system/status` plus `<base>/qualityprofile`.
+The server stores the outcome in the app's `last_status` (`Set up: library <id>, import /path`) and the UI toast reports the library, import path and Remote Path Mapping status. Test connection uses `<base>/system/status` plus `<base>/qualityprofile`.
 
 ### Folder alignment
 
 The Arr app's black-hole **watchFolder** must be the same folder that ProcessArr copies finished files into (the library's import folder), as seen by the Arr container. Example shared layout mounted everywhere:
 
-- library source: `/media/tv`
-- ProcessArr library import: `/media/processarr-import/tv`
-- Radarr app importPath / blackhole watchFolder: `/media/processarr-import/movies`
-- Radarr torrentFolder: `/media/arr-blackhole/torrents/radarr`
+- Arr root folder / library location: `/Media/TV` (stored as `arr_root_path`)
+- ProcessArr library source / qBittorrent category save path: `/Scratch/sonarr`
+- ProcessArr library import / blackhole watch folder: `/Scratch/import/tv`
+- ProcessArr torrentFolder: `/Scratch/arr-blackhole/torrents/sonarr`
+- Arr Remote Path Mapping: host `qbittorrent-nox.lan`, remote `/Scratch/sonarr/` → local `/Scratch/import/tv/`
 
-Create the directories before provisioning so both Arr and ProcessArr can see them.
+> Stack convention: keep download/staging/import folders on `/Scratch`, never `/Media`; set Server Settings → System `importRoot=/Scratch/import` and `arrBlackholeRoot=/Scratch/arr-blackhole` before onboarding.
+
+Create/verify directories so both Arr and ProcessArr can see them. Provisioning/onboarding creates the import and torrent folders; the qBittorrent download folder must exist and be writable by qBittorrent and ProcessArr.
 
 ## 2. Profile feedback
 
