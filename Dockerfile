@@ -43,9 +43,9 @@ RUN set -eux; \
     if [ -x /usr/lib/jellyfin-ffmpeg/ffmpeg ]; then ln -sf /usr/lib/jellyfin-ffmpeg/ffmpeg /usr/local/bin/ffmpeg; else echo "jellyfin ffmpeg binary missing" >&2; exit 1; fi; \
     /usr/local/bin/ffmpeg -version | head -n 1
 
-ENV PROCESSARR_PORT=8788 \
-    PROCESSARR_HOST=0.0.0.0 \
-    PROCESSARR_DATA_DIR=/data \
+ENV PROCESSARR_NODE_PORT=8788 \
+    PROCESSARR_NODE_HOST=0.0.0.0 \
+    PROCESSARR_NODE_DATA_DIR=/data \
     PROCESSARR_FFMPEG=/usr/local/bin/ffmpeg
 EXPOSE 8788
 VOLUME ["/data"]
