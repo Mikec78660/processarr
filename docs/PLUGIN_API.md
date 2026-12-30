@@ -58,7 +58,20 @@ Step settings are merged with the plugin's declared defaults by `resolveInputs()
 - `number` values are coerced to numbers, invalid values fall back to the default or 0.
 - `required` inputs with an empty value throw before `run()` is called.
 
-The flow editor renders inputs from the plugin metadata automatically (text, number, checkbox, select options, textarea), and the live preview shows defaults and current values.
+The flow editor renders inputs from the plugin metadata automatically (text, number, checkbox, select options, textarea), and the live preview shows defaults and current values. Plugin modals/editors also show a **flow canvas node preview**: a rounded rectangle with an input port on the left and numbered output ports on the right, plus inputs/outputs/settings and code.
+
+## Flow and plugin JSON export/import
+
+Both plugins and flows can be exported as JSON and imported individually or in bulk from the Flows/Plugins tabs. Payloads are self-describing and versioned:
+
+- Plugin: `{ "format": "processarr-plugin", "version": 1, "plugin": { name, description, kind, code, inputs, outputs } }`
+- Plugin bundle: `{ "format": "processarr-plugins", "version": 1, "plugins": [...] }`
+- Flow: `{ "format": "processarr-flow", "version": 1, "flow": { name, description, steps, layout } }`
+- Flow bundle: `{ "format": "processarr-flows", "version": 1, "flows": [...] }`
+
+A flow step includes `pluginId`, a snapshot `pluginName`, `inputs`, and `note`. On import the server remaps steps by `pluginName` to the matching local/built-in plugin, so flows can be moved between installations after importing their plugins. Flow `layout` positions are preserved.
+
+Import accepts a single item, an array, or a bundle; the UI file picker allows multiple files at once. When an imported name already exists, the caller chooses **rename** (default: append ` (1)`, ` (2)`, …) or **overwrite** (replace the existing local record; built-ins are never overwritten). Per-item results report `created`, `renamed`, `overwritten`, or an `error`; one bad item does not block the rest of the batch.
 
 ## Runtime context (`ctx`)
 

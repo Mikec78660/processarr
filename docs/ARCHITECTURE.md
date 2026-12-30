@@ -22,7 +22,7 @@ ProcessArr keeps Tdarr's server + node split, but with a much smaller surface.
   - `settings` key/value incl. `nodePairToken`, intervals, roots and `definitionRevision`.
   - `apps`: Sonarr/Radarr/Lidarr connection settings and last test/provision status.
   - `libraries`: name, media type, source folder (download folder watched), `arr_root_path` (Arr library location), import folder, flow id, Arr app id, enabled, profile sync.
-  - `flows`: normalized flow definitions (`{name, description, steps}`), revision.
+  - `flows`: normalized flow definitions (`{name, description, steps, layout}`), revision. `layout` stores canvas node positions keyed by step id (`{stepId: {x, y}}`) and is sanitised by `normalizeFlowDefinition`.
   - `plugins`: built-in and local plugins with source code, compiled inputs/outputs and kind (`start|step|end`).
   - `nodes`: registered nodes, status, paused flag, GPU, concurrency, ffmpeg version, heartbeat timestamp, current job id, stats/config JSON. **Empty by default.**
   - `jobs`: queued/running/success/failed/skipped, job type (`scan` or `profile-conversion`), target JSON, variables JSON, original/final size, bytes saved, progress, logs, error, timestamps, duration.
@@ -60,7 +60,8 @@ ProcessArr keeps Tdarr's server + node split, but with a much smaller surface.
 ## Current limitations (by design for this milestone)
 
 - Only Start / Copy File To Folder / End plugins exist; conversion jobs queue target metadata but no ffmpeg transcode plugin consumes it yet.
-- Flows are linear (output 1 continue, output 2 clean skip); there is no branching graph editor like Tdarr's advanced flow editor.
+- Flows are linear in execution (output 1 continue, output 2 clean skip) and rendered/layout on a Tdarr-style **visual canvas**: each step is a rectangle node with an input port on the left and numbered output ports on the right, connected in order. Dragging nodes updates `definition.layout`; the editor supports adding steps, reordering, editing inputs and inline local plugins. This is a canvas layout over a linear chain, not a general branching graph runner.
+- **Flow/plugin JSON export/import:** `GET /api/plugins/export-all`, `GET /api/plugins/:id/export`, `POST /api/plugins/import`, `GET /api/flows/export-all`, `GET /api/flows/:id/export`, `POST /api/flows/import`. Formats are versioned (`processarr-plugin`, `processarr-plugins`, `processarr-flow`, `processarr-flows`). Import accepts a single object, an array, or a bundle, processes multiple items in one request, remaps flow steps to local plugins by `pluginName`, and handles name collisions via `collisionMode: 'overwrite'` or default rename (`name (1)`, `name (2)`, …). Server-side validation/errors are reported per item in `results`.
 - Server WebUI has no authentication; node API uses the shared pair token.
 - Single pair token for all nodes; rotate rotates it for every node.
 - The server only notifies Arr via the blackhole watch folder: there is no explicit "import completed" Arr API call after a job yet.

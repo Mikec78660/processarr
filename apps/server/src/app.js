@@ -7,6 +7,12 @@ import { testAppConnection } from './arr.js';
 import { onboardApp } from './onboarding.js';
 import { reconcileProfileFeedback } from './reconciler.js';
 import { scanLibraries } from './scanner.js';
+import {
+  collectImportItems,
+  exportPluginPayload, exportPluginsBundlePayload,
+  exportFlowPayload, exportFlowsBundlePayload,
+  importPlugins, importFlows
+} from './importexport.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -136,10 +142,23 @@ export function createServerApp({ config, store }) {
 
   // Plugins
   app.get('/api/plugins', wrap(async (req, res) => res.json({ ok: true, plugins: store.listPlugins() })));
+  app.get('/api/plugins/export-all', wrap(async (req, res) => {
+    res.json({ ok: true, ...exportPluginsBundlePayload(store.listPlugins()) });
+  }));
+  app.post('/api/plugins/import', wrap(async (req, res) => {
+    const items = collectImportItems(req.body || {}, 'plugins');
+    if (!items.length) return bad(res, 'No plugin objects found in the import payload');
+    res.json({ ok: true, ...importPlugins(store, items, req.body?.collisionMode) });
+  }));
   app.get('/api/plugins/:id', wrap(async (req, res) => {
     const plugin = store.getPlugin(req.params.id);
     if (!plugin) return bad(res, 'Plugin not found', 404);
     res.json({ ok: true, plugin });
+  }));
+  app.get('/api/plugins/:id/export', wrap(async (req, res) => {
+    const plugin = store.getPlugin(req.params.id);
+    if (!plugin) return bad(res, 'Plugin not found', 404);
+    res.json({ ok: true, ...exportPluginPayload(plugin) });
   }));
   app.post('/api/plugins/preview', wrap(async (req, res) => {
     try {
@@ -173,10 +192,23 @@ export function createServerApp({ config, store }) {
       return { ...f, valid: v.valid, problems: v.problems };
     }) });
   }));
+  app.get('/api/flows/export-all', wrap(async (req, res) => {
+    res.json({ ok: true, ...exportFlowsBundlePayload(store, store.listFlows()) });
+  }));
+  app.post('/api/flows/import', wrap(async (req, res) => {
+    const items = collectImportItems(req.body || {}, 'flows');
+    if (!items.length) return bad(res, 'No flow objects found in the import payload');
+    res.json({ ok: true, ...importFlows(store, items, req.body?.collisionMode) });
+  }));
   app.get('/api/flows/:id', wrap(async (req, res) => {
     const flow = store.getFlow(req.params.id);
     if (!flow) return bad(res, 'Flow not found', 404);
     res.json({ ok: true, flow });
+  }));
+  app.get('/api/flows/:id/export', wrap(async (req, res) => {
+    const flow = store.getFlow(req.params.id);
+    if (!flow) return bad(res, 'Flow not found', 404);
+    res.json({ ok: true, ...exportFlowPayload(store, flow) });
   }));
   app.post('/api/flows/validate', wrap(async (req, res) => {
     const v = validateFlow(req.body?.definition || req.body || {}, store.listPlugins());

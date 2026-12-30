@@ -13,10 +13,19 @@ export function normalizeFlowDefinition(definition) {
       note: step.note ? String(step.note) : ''
     };
   });
+  const rawLayout = definition.layout && typeof definition.layout === 'object' ? definition.layout : {};
+  const layout = {};
+  for (const [stepId, pos] of Object.entries(rawLayout)) {
+    if (!pos || typeof pos !== 'object') continue;
+    const x = Number(pos.x);
+    const y = Number(pos.y);
+    if (Number.isFinite(x) && Number.isFinite(y)) layout[String(stepId)] = { x: Math.round(x), y: Math.round(y) };
+  }
   return {
     name: String(definition.name || 'Unnamed Flow').trim() || 'Unnamed Flow',
     description: String(definition.description || ''),
-    steps
+    steps,
+    layout
   };
 }
 

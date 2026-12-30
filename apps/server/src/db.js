@@ -287,7 +287,16 @@ export class Store {
     };
     const flowId = cur ? cur.id : (id || this.id('flow'));
     const recordForLookup = normalized.steps.map((s, i) => ({ id: s.id || `step-${i + 1}`, pluginId: s.pluginId, inputs: s.inputs || {}, note: s.note || '' }));
-    const definitionJson = JSON.stringify({ name: normalized.name, description: normalized.description, steps: recordForLookup });
+    const layout = {};
+    if (definition?.layout && typeof definition.layout === 'object') {
+      for (const step of recordForLookup) {
+        const pos = definition.layout[step.id];
+        if (!pos || typeof pos !== 'object') continue;
+        const x = Number(pos.x); const y = Number(pos.y);
+        if (Number.isFinite(x) && Number.isFinite(y)) layout[step.id] = { x: Math.round(x), y: Math.round(y) };
+      }
+    }
+    const definitionJson = JSON.stringify({ name: normalized.name, description: normalized.description, steps: recordForLookup, layout });
     if (cur) {
       this.db.prepare('UPDATE flows SET name=?, description=?, definition=?, revision=?, updated_at=? WHERE id=?').run(
         normalized.name, normalized.description, definitionJson, Number(cur.revision || 1) + 1, now, flowId);

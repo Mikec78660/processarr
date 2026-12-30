@@ -158,3 +158,122 @@ test('server node API authenticates with pair token and updates node state', asy
     assert.equal((await req(url, '/api/nodes')).json.nodes.length, 0);
   } finally { await stop(runtime); fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+const pluginCode = (name, counter = 1) => `return {
+  name: '${name}', description: 'Test plugin ${name}', kind: 'step',
+  inputs: [{ name: 'n', label: 'N', type: 'number', default: ${counter} }],
+  outputs: [{ number: 1, label: 'Continue' }, { number: 2, label: 'Skip' }],
+  async run(ctx, inputs) { ctx.variables.n = inputs.n; return { output: 1 }; }
+};`;
+
+test('plugin export/import supports bundles, missing-file names, rename and overwrite', async () => {
+  const dir = tmpDir();
+  const runtime = startServer({ dataDir: dir, port: 0, scheduler: false, configPath: '' });
+  try {
+    const url = await start(runtime);
+    const alpha = (await req(url, '/api/plugins', { method: 'POST', body: { name: 'Alpha', code: pluginCode('Alpha', 1) } })).json.plugin;
+    const single = await req(url, `/api/plugins/${alpha.id}/export`);
+    assert.equal(single.status, 200);
+    assert.equal(single.json.format, 'processarr-plugin');
+    assert.equal(single.json.plugin.name, 'Alpha');
+    assert.ok(single.json.plugin.code.includes('name: \'Alpha\''));
+    const all = await req(url, '/api/plugins/export-all');
+    assert.equal(all.json.format, 'processarr-plugins');
+    assert.ok(all.json.plugins.length >= 4);
+    assert.ok(all.json.plugins.some((p) => p.name === 'Alpha'));
+
+    const batch = await req(url, '/api/plugins/import', { method: 'POST', body: {
+      collisionMode: 'rename',
+      plugins: [
+        { name: 'Alpha', code: pluginCode('Alpha', 2) },
+        { name: 'Beta', code: pluginCode('Beta', 3) },
+        { name: 'Start', code: pluginCode('Start', 4) }
+      ]
+    } });
+    assert.equal(batch.status, 200);
+    assert.equal(batch.json.imported, 3);
+    assert.equal(batch.json.errors, 0);
+    const statuses = Object.fromEntries(batch.json.results.map((r) => [r.originalName, r.status]));
+    assert.equal(statuses.Alpha, 'renamed');
+    assert.equal(statuses.Beta, 'created');
+    assert.equal(statuses.Start, 'renamed');
+    const list = (await req(url, '/api/plugins')).json.plugins;
+    assert.ok(list.some((p) => p.name === 'Alpha' && p.code.includes("default: 1")));
+    assert.ok(list.some((p) => p.name === 'Alpha (1)' && p.code.includes("default: 2")));
+    assert.ok(list.some((p) => p.name === 'Start (1)' && p.code.includes("default: 4")));
+    assert.ok(list.some((p) => p.name === 'Start' && p.builtin === true && p.code.includes("name: 'Start'")));
+
+    const overwrite = await req(url, '/api/plugins/import', { method: 'POST', body: {
+      collisionMode: 'overwrite',
+      plugin: { name: 'Alpha (1)', code: pluginCode('Alpha', 9) }
+    } });
+    assert.equal(overwrite.json.imported, 1);
+    assert.equal(overwrite.json.results[0].status, 'overwritten');
+    const updated = (await req(url, '/api/plugins')).json.plugins.find((p) => p.name === 'Alpha (1)');
+    assert.ok(updated.code.includes("default: 9"));
+
+    const bad = await req(url, '/api/plugins/import', { method: 'POST', body: { plugins: [{ name: 'Broken', code: 'return {' }] } });
+    assert.equal(bad.json.imported, 0);
+    assert.equal(bad.json.errors, 1);
+    assert.ok(bad.json.results[0].error.includes('syntax'));
+  } finally { await stop(runtime); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('flow export/import preserves layout, remaps plugins by name and handles name collisions', async () => {
+  const dir = tmpDir();
+  const runtime = startServer({ dataDir: dir, port: 0, scheduler: false, configPath: '' });
+  try {
+    const url = await start(runtime);
+    const plugin = (await req(url, '/api/plugins', { method: 'POST', body: { name: 'Stamp', code: pluginCode('Stamp', 5) } })).json.plugin;
+    const def = {
+      name: 'Canvas flow', description: 'layout test',
+      steps: [
+        { id: 's', pluginId: 'builtin-start', inputs: {}, note: 'begin' },
+        { id: 'p', pluginId: plugin.id, inputs: { n: 7 }, note: 'stamp' },
+        { id: 'c', pluginId: 'builtin-copy', inputs: { destFolder: '{{library.importPath}}', mode: 'copy', overwrite: true, preserveSubfolders: false }, note: '' },
+        { id: 'e', pluginId: 'builtin-end', inputs: {}, note: '' }
+      ],
+      layout: { s: { x: 40, y: 90 }, p: { x: 320, y: 90 }, c: { x: 600, y: 90 }, e: { x: 880, y: 90 } }
+    };
+    const created = await req(url, '/api/flows', { method: 'POST', body: { definition: def } });
+    assert.equal(created.status, 200);
+    assert.deepEqual(created.json.flow.definition.layout, def.layout);
+    const flowId = created.json.flow.id;
+    const exported = await req(url, `/api/flows/${flowId}/export`);
+    assert.equal(exported.json.format, 'processarr-flow');
+    assert.equal(exported.json.flow.steps[1].pluginName, 'Stamp');
+    assert.deepEqual(exported.json.flow.layout, def.layout);
+
+    const imported = await req(url, '/api/flows/import', { method: 'POST', body: {
+      collisionMode: 'rename',
+      flows: [
+        { ...exported.json.flow, name: 'Canvas flow', description: 'renamed copy', steps: exported.json.flow.steps.map((s) => s.id === 'p' ? { ...s, pluginId: 'stale-server-id' } : s) },
+        { name: 'Second flow', description: 'bundle second', steps: def.steps.map((s) => s.id === 'p' ? { ...s, pluginId: 'another-stale-id', pluginName: 'Stamp' } : s), layout: { s: { x: 10, y: 20 }, p: { x: 240, y: 20 }, c: { x: 470, y: 20 }, e: { x: 700, y: 20 } } }
+      ]
+    } });
+    assert.equal(imported.status, 200);
+    assert.equal(imported.json.imported, 2);
+    assert.equal(imported.json.results[0].status, 'renamed');
+    assert.equal(imported.json.results[0].name, 'Canvas flow (1)');
+    assert.equal(imported.json.results[1].status, 'created');
+    const flows = (await req(url, '/api/flows')).json.flows;
+    const renamed = flows.find((f) => f.name === 'Canvas flow (1)');
+    assert.deepEqual(renamed.definition.layout, def.layout);
+    const remappedStep = renamed.definition.steps.find((s) => s.id === 'p');
+    assert.equal(remappedStep.pluginId, plugin.id, 'plugin remapped from pluginName');
+    assert.equal(flows.find((f) => f.name === 'Second flow').definition.steps.find((s) => s.id === 'p').pluginId, plugin.id);
+    assert.ok(flows.find((f) => f.name === 'Second flow').valid);
+
+    const overwrite = await req(url, '/api/flows/import', { method: 'POST', body: {
+      collisionMode: 'overwrite',
+      flow: { name: 'Canvas flow', description: 'overwritten', steps: def.steps, layout: { s: { x: 1, y: 2 }, p: { x: 3, y: 4 }, c: { x: 5, y: 6 }, e: { x: 7, y: 8 } } }
+    } });
+    assert.equal(overwrite.json.imported, 1);
+    assert.equal(overwrite.json.results[0].status, 'overwritten');
+    const changed = (await req(url, `/api/flows/${flowId}`)).json.flow;
+    assert.equal(changed.description, 'overwritten');
+    assert.deepEqual(changed.definition.layout.s, { x: 1, y: 2 });
+    assert.ok(Number((await req(url, '/api/settings')).json.settings.definitionRevision) > 0);
+  } finally { await stop(runtime); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
