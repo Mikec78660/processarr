@@ -33,7 +33,8 @@ test('built-in plugins compile with expected metadata', () => {
 test('Tdarr catalog and language-strip flow template are complete and valid', () => {
   const plugins = getBuiltinPlugins();
   const tdarr = plugins.filter((p) => /^builtin-tdarr-/.test(p.id));
-  assert.equal(tdarr.length, 107);
+  assert.equal(tdarr.length, 104);
+  assert.ok(!plugins.some((p) => /deprecated/i.test(p.id) || /deprecated/i.test(p.name)), 'deprecated Tdarr plugins removed');
   const categories = new Set(tdarr.map((p) => p.category));
   assert.deepEqual([...categories].sort(), ['Audio', 'FFmpeg', 'File', 'Flow', 'HandBrake', 'Subtitles', 'Utility', 'Video']);
   assert.ok(!plugins.some((p) => p.id === 'builtin-tdarr-ai-dubbing'), 'AI-Dubbing removed');

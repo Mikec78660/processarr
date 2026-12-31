@@ -1593,17 +1593,6 @@ const HANDLERS = {
     return { output: 1 };
   },
 
-  // ---------------- deprecated ----------------
-  'deprecated/checkAudioStreamsCount': async (ctx, inputs) => {
-    const n = streamsOf(probe(ctx), 'audio').length; const target = toInt(inputs.audioStreamsTarget, 1);
-    return { output: n < target ? 1 : n === target ? 2 : 3 };
-  },
-  'deprecated/checkVideoStreamsCount': async (ctx) => {
-    const n = streamsOf(probe(ctx), 'video').length;
-    return { output: n === 1 ? 1 : 2 };
-  },
-  'deprecated/setOriginalFile': async (ctx) => { ctx.workingFile = ctx.filePath; ctx.__tdarrProbeFile = ''; return { output: 1 }; },
-
   // ---------------- no-op / unsupported families ----------------
   'automations/detectNonTdarrNvenc': async (ctx) => { ctx.log('detectNonTdarrNvenc ignored'); return { output: 1 }; },
   'automations/preventSleepWhileEncoding': async (ctx) => { ctx.log('preventSleepWhileEncoding ignored'); return { output: 1 }; },

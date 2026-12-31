@@ -522,7 +522,7 @@ function groupedPluginCardsHtml(plugins) {
 }
 async function renderPluginsTab() {
   await refreshBase();
-  view.innerHTML = `<div class="page-head"><div><h1>Plugins</h1><p>ProcessArr's plugin library mirrors Tdarr's flow plugins (107 Tdarr-derived plugins plus Start/Copy/End and reusable ProcessArr plugins such as Arr Media Identity and Keep Streams By Language), grouped into Flow, File, Utility, FFmpeg, Audio, Video, Subtitles and HandBrake categories. Plugins are plain JavaScript and can be edited inline; export/import them as JSON. The canvas preview shows each plugin's shape with the input port on top and output ports on the bottom.</p></div>
+  view.innerHTML = `<div class="page-head"><div><h1>Plugins</h1><p>ProcessArr's plugin library mirrors Tdarr's flow plugins (104 Tdarr-derived plugins plus Start/Copy/End and reusable ProcessArr plugins such as Arr Media Identity and Keep Streams By Language), grouped into Flow, File, Utility, FFmpeg, Audio, Video, Subtitles and HandBrake categories. Plugins are plain JavaScript and can be edited inline; export/import them as JSON. The canvas preview shows each plugin's shape with the input port on top and output ports on the bottom.</p></div>
     <div class="btn-row"><button class="btn" id="pluginImport">Import Plugins</button><button class="btn" id="pluginExportAll">Export All</button><button class="btn primary" id="pluginNew">+ New Local Plugin</button></div></div>
     ${groupedPluginCardsHtml(state.plugins)}`;
   document.getElementById('pluginImport').addEventListener('click', () => openImportModal('plugins'));
