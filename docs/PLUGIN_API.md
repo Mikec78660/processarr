@@ -11,6 +11,7 @@ return {
   name: 'Log File',
   description: 'Logs the working file path and continues.',
   kind: 'step',                 // 'step' (default), 'start' or 'end'
+  category: 'Utility',          // Flow | File | Utility | FFmpeg | Audio | Video | Subtitles | Metadata
   inputs: [                     // 'settings' is accepted as an alias
     {
       name: 'prefix',           // required unique key
@@ -44,9 +45,12 @@ Validation rules enforced when previewing/saving a plugin:
 
 `@processarr/core` `validateFlow()` requires a non-empty `steps` array, unique step ids, existing plugins and:
 
-- first step plugin `kind === 'start'`
-- last step plugin `kind === 'end'`
-- no other start or end plugins in the flow
+- at least one Start plugin and at least one End plugin
+- connection edges must reference existing steps and an output number the source plugin declares
+- no cycles; every step must be reachable from a Start step
+- Start steps cannot have incoming connections; End steps cannot have outgoing connections
+
+Flows without `connections` are upgraded automatically to a linear Start→…→End chain. Multiple connections may leave the same output (split paths), and a step may receive multiple incoming connections (join); a join step runs once after all incoming edges fire.
 
 Local plugins may declare `kind: 'start'|'end'`, but the built-in Start and End are the intended basics.
 
@@ -64,12 +68,12 @@ The flow editor renders inputs from the plugin metadata automatically (text, num
 
 Both plugins and flows can be exported as JSON and imported individually or in bulk from the Flows/Plugins tabs. Payloads are self-describing and versioned:
 
-- Plugin: `{ "format": "processarr-plugin", "version": 1, "plugin": { name, description, kind, code, inputs, outputs } }`
+- Plugin: `{ "format": "processarr-plugin", "version": 1, "plugin": { name, description, kind, category, code, inputs, outputs } }`
 - Plugin bundle: `{ "format": "processarr-plugins", "version": 1, "plugins": [...] }`
-- Flow: `{ "format": "processarr-flow", "version": 1, "flow": { name, description, steps, layout } }`
+- Flow: `{ "format": "processarr-flow", "version": 1, "flow": { name, description, steps, layout, connections } }`
 - Flow bundle: `{ "format": "processarr-flows", "version": 1, "flows": [...] }`
 
-A flow step includes `pluginId`, a snapshot `pluginName`, `inputs`, and `note`. On import the server remaps steps by `pluginName` to the matching local/built-in plugin, so flows can be moved between installations after importing their plugins. Flow `layout` positions are preserved.
+A flow step includes `pluginId`, a snapshot `pluginName`, `inputs`, and `note`. On import the server remaps steps by `pluginName` to the matching local/built-in plugin, so flows can be moved between installations after importing their plugins. Flow `layout` positions and `connections` edges are preserved.
 
 Import accepts a single item, an array, or a bundle; the UI file picker allows multiple files at once. When an imported name already exists, the caller chooses **rename** (default: append ` (1)`, ` (2)`, …) or **overwrite** (replace the existing local record; built-ins are never overwritten). Per-item results report `created`, `renamed`, `overwritten`, or an `error`; one bad item does not block the rest of the batch.
 
@@ -89,10 +93,10 @@ Import accepts a single item, an array, or a bundle; the UI file picker allows m
 
 Return shapes:
 
-- `{ output: 1 }` — continue to the next step.
-- `{ output: 2, message: '...' }` — cleanly skip the rest of the flow; job status becomes `skipped`.
+- `{ output: N }` — every connection leaving output N is activated. If no connection leaves that output, the branch stops there.
+- `{ output: N, message: '...' }` — `message` is logged as the reason when the branch ends without reaching an End plugin; the job ends `skipped`.
 - optionally `{ variables: { ... } }` — merged into `ctx.variables`.
-- Any other output number is rejected by the basic linear runner.
+- `N` must be an output number the plugin declares, otherwise flow validation rejects the connection.
 
 Throw an `Error` to fail the job; the error and logs are stored and shown in the server Queue and node Recent jobs.
 

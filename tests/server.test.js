@@ -21,7 +21,7 @@ async function req(base, endpoint, options = {}) {
   return { status: res.status, json, text };
 }
 
-test('server boots with exactly the three basic plugins, one flow, and zero nodes', async () => {
+test('server boots with the built-in plugin library, one flow, and zero nodes', async () => {
   const dir = tmpDir();
   const runtime = startServer({ dataDir: dir, port: 0, scheduler: false, configPath: '' });
   try {
@@ -30,12 +30,16 @@ test('server boots with exactly the three basic plugins, one flow, and zero node
     assert.equal(health.status, 200);
     assert.equal(health.json.ok, true);
     const plugins = await req(url, '/api/plugins');
-    assert.deepEqual(plugins.json.plugins.map((p) => p.name).sort(), ['Copy File To Folder', 'End', 'Start']);
+    const names = plugins.json.plugins.map((p) => p.name);
+    assert.ok(names.includes('Copy File To Folder') && names.includes('End') && names.includes('Start'));
+    assert.ok(plugins.json.plugins.length >= 20);
     assert.ok(plugins.json.plugins.every((p) => p.builtin === true));
+    assert.ok(plugins.json.plugins.every((p) => typeof p.category === 'string' && p.category.length > 0));
     const flows = await req(url, '/api/flows');
     assert.equal(flows.json.flows.length, 1);
     assert.equal(flows.json.flows[0].valid, true);
     assert.equal(flows.json.flows[0].definition.steps.length, 3);
+    assert.equal(flows.json.flows[0].definition.connections.length, 2);
     const nodes = await req(url, '/api/nodes');
     assert.equal(nodes.json.nodes.length, 0);
     const dash = await req(url, '/api/dashboard');
@@ -150,7 +154,7 @@ test('server node API authenticates with pair token and updates node state', asy
     assert.equal(nodes.json.nodes[0].online, true);
     const defs = await req(url, '/api/node/definitions', { headers: { 'x-node-token': token } });
     assert.equal(defs.status, 200);
-    assert.equal(defs.json.plugins.length, 3);
+    assert.ok(defs.json.plugins.length >= 20);
     assert.equal(defs.json.flows.length, 1);
     assert.ok(Array.isArray(defs.json.libraries));
     const rem = await req(url, `/api/nodes/${nodeId}`, { method: 'DELETE' });
@@ -233,7 +237,12 @@ test('flow export/import preserves layout, remaps plugins by name and handles na
         { id: 'c', pluginId: 'builtin-copy', inputs: { destFolder: '{{library.importPath}}', mode: 'copy', overwrite: true, preserveSubfolders: false }, note: '' },
         { id: 'e', pluginId: 'builtin-end', inputs: {}, note: '' }
       ],
-      layout: { s: { x: 40, y: 90 }, p: { x: 320, y: 90 }, c: { x: 600, y: 90 }, e: { x: 880, y: 90 } }
+      layout: { s: { x: 40, y: 90 }, p: { x: 320, y: 90 }, c: { x: 600, y: 90 }, e: { x: 880, y: 90 } },
+      connections: [
+        { id: 'c1', from: { stepId: 's', output: 1 }, to: { stepId: 'p' } },
+        { id: 'c2', from: { stepId: 'p', output: 1 }, to: { stepId: 'c' } },
+        { id: 'c3', from: { stepId: 'c', output: 1 }, to: { stepId: 'e' } }
+      ]
     };
     const created = await req(url, '/api/flows', { method: 'POST', body: { definition: def } });
     assert.equal(created.status, 200);
@@ -243,6 +252,8 @@ test('flow export/import preserves layout, remaps plugins by name and handles na
     assert.equal(exported.json.format, 'processarr-flow');
     assert.equal(exported.json.flow.steps[1].pluginName, 'Stamp');
     assert.deepEqual(exported.json.flow.layout, def.layout);
+    assert.equal(exported.json.flow.connections.length, 3);
+    assert.equal(exported.json.flow.connections[1].from.stepId, 'p');
 
     const imported = await req(url, '/api/flows/import', { method: 'POST', body: {
       collisionMode: 'rename',
@@ -259,6 +270,7 @@ test('flow export/import preserves layout, remaps plugins by name and handles na
     const flows = (await req(url, '/api/flows')).json.flows;
     const renamed = flows.find((f) => f.name === 'Canvas flow (1)');
     assert.deepEqual(renamed.definition.layout, def.layout);
+    assert.deepEqual(renamed.definition.connections, def.connections);
     const remappedStep = renamed.definition.steps.find((s) => s.id === 'p');
     assert.equal(remappedStep.pluginId, plugin.id, 'plugin remapped from pluginName');
     assert.equal(flows.find((f) => f.name === 'Second flow').definition.steps.find((s) => s.id === 'p').pluginId, plugin.id);

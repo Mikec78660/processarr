@@ -11,12 +11,23 @@ function tmpDir() {
 
 test('built-in plugins compile with expected metadata', () => {
   const plugins = getBuiltinPlugins();
-  assert.deepEqual(plugins.map((p) => p.id), ['builtin-start', 'builtin-copy', 'builtin-end']);
+  assert.deepEqual(plugins.slice(0, 3).map((p) => p.id), ['builtin-start', 'builtin-copy', 'builtin-end']);
   assert.equal(plugins[0].kind, 'start');
   assert.equal(plugins[1].kind, 'step');
   assert.equal(plugins[1].inputs.find((i) => i.name === 'destFolder').default, '{{library.importPath}}');
   assert.equal(plugins[1].inputs.find((i) => i.name === 'mode').options.length, 3);
   assert.equal(plugins[2].kind, 'end');
+  assert.ok(plugins.length >= 20, 'includes Tdarr-style plugin library');
+  for (const p of plugins) {
+    assert.ok(['Flow', 'File', 'Utility', 'FFmpeg', 'Audio', 'Video', 'Subtitles', 'Metadata'].includes(p.category), `${p.name} has category`);
+    assert.ok(Array.isArray(p.outputs) && p.outputs.length >= 1, `${p.name} declares outputs`);
+  }
+  assert.equal(plugins[0].category, 'Flow');
+  assert.equal(plugins[1].category, 'File');
+  assert.ok(plugins.some((p) => p.category === 'FFmpeg'));
+  assert.ok(plugins.some((p) => p.category === 'Audio'));
+  assert.ok(plugins.some((p) => p.category === 'Video'));
+  assert.ok(plugins.some((p) => p.category === 'Subtitles'));
 });
 
 test('compilePlugin rejects bad syntax and missing run()', () => {
@@ -110,6 +121,75 @@ test('runFlow handles output 2 as a clean skip and uses plugin defaults', async 
     assert.equal(result.finalPath, source);
     assert.equal(result.bytesSaved, 0);
     assert.deepEqual(result.executed.map((e) => e.plugin), ['Start', 'Skip Rule']);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('flow connections route branching outputs and join multiple inputs once', async () => {
+  const dir = tmpDir();
+  try {
+    const source = path.join(dir, 'show.mkv');
+    fs.writeFileSync(source, 'video');
+    const plugins = [...getBuiltinPlugins(), {
+      id: 'plg-branch', code: `return { name: 'Route By Flag', kind: 'step', inputs: [{ name: 'route', label: 'Route', type: 'number', default: 1 }], outputs: [{ number: 1, label: 'A' }, { number: 2, label: 'B' }], async run(ctx, inputs) { return { output: inputs.route }; } }`
+    }, {
+      id: 'plg-a', code: `return { name: 'Path A', kind: 'step', inputs: [], outputs: [{ number: 1, label: 'Continue' }], async run(ctx) { (ctx.variables.path||(ctx.variables.path=[])).push('A'); return { output: 1 }; } }`
+    }, {
+      id: 'plg-b', code: `return { name: 'Path B', kind: 'step', inputs: [], outputs: [{ number: 1, label: 'Continue' }], async run(ctx) { (ctx.variables.path||(ctx.variables.path=[])).push('B'); return { output: 1 }; } }`
+    }, {
+      id: 'plg-join', code: `return { name: 'Join Paths', kind: 'step', inputs: [], outputs: [{ number: 1, label: 'Continue' }], async run(ctx) { ctx.variables.joinCount = Number(ctx.variables.joinCount || 0) + 1; return { output: 1 }; } }`
+    }];
+    const steps = [
+      { id: 's', pluginId: 'builtin-start', inputs: {} },
+      { id: 'br', pluginId: 'plg-branch', inputs: { route: 2 } },
+      { id: 'a', pluginId: 'plg-a', inputs: {} },
+      { id: 'b', pluginId: 'plg-b', inputs: {} },
+      { id: 'j', pluginId: 'plg-join', inputs: {} },
+      { id: 'e', pluginId: 'builtin-end', inputs: {} }
+    ];
+    const branchFlow = { name: 'branch', steps, connections: [
+      { id: 'c1', from: { stepId: 's', output: 1 }, to: { stepId: 'br' } },
+      { id: 'c2', from: { stepId: 'br', output: 1 }, to: { stepId: 'a' } },
+      { id: 'c3', from: { stepId: 'br', output: 2 }, to: { stepId: 'b' } },
+      { id: 'c4', from: { stepId: 'a', output: 1 }, to: { stepId: 'j' } },
+      { id: 'c5', from: { stepId: 'b', output: 1 }, to: { stepId: 'j' } },
+      { id: 'c6', from: { stepId: 'j', output: 1 }, to: { stepId: 'e' } }
+    ] };
+    assert.equal(validateFlow(branchFlow, plugins).valid, true);
+    const branchResult = await runFlow({ flow: branchFlow, plugins, filePath: source, libraryImportPath: path.join(dir, 'out') });
+    assert.equal(branchResult.status, 'success');
+    assert.deepEqual(branchResult.variables.path, ['B']);
+    assert.equal(branchResult.variables.joinCount, 1);
+    assert.deepEqual(branchResult.executed.map((e) => e.plugin), ['Start', 'Route By Flag', 'Path B', 'Join Paths', 'End']);
+
+    // Fan-out from one output into two steps, then a two-input join.
+    const fanSteps = steps.filter((s) => s.id !== 'br');
+    const fanFlow = { name: 'fanout', steps: fanSteps, connections: [
+      { id: 'f1', from: { stepId: 's', output: 1 }, to: { stepId: 'a' } },
+      { id: 'f2', from: { stepId: 's', output: 1 }, to: { stepId: 'b' } },
+      { id: 'f3', from: { stepId: 'a', output: 1 }, to: { stepId: 'j' } },
+      { id: 'f4', from: { stepId: 'b', output: 1 }, to: { stepId: 'j' } },
+      { id: 'f5', from: { stepId: 'j', output: 1 }, to: { stepId: 'e' } }
+    ] };
+    assert.equal(validateFlow(fanFlow, plugins).valid, true);
+    const fanResult = await runFlow({ flow: fanFlow, plugins, filePath: source, libraryImportPath: path.join(dir, 'out') });
+    assert.equal(fanResult.status, 'success');
+    assert.deepEqual(fanResult.variables.path, ['A', 'B']);
+    assert.equal(fanResult.variables.joinCount, 1);
+    assert.deepEqual(fanResult.executed.map((e) => e.plugin), ['Start', 'Path A', 'Path B', 'Join Paths', 'End']);
+
+    const cycleFlow = { ...fanFlow, connections: [
+      ...fanFlow.connections,
+      { id: 'cyc', from: { stepId: 'j', output: 1 }, to: { stepId: 'a' } }
+    ] };
+    const cycleCheck = validateFlow(cycleFlow, plugins);
+    assert.equal(cycleCheck.valid, false);
+    assert.ok(cycleCheck.problems.some((p) => /cycle/i.test(p)));
+
+    const unknownOutput = validateFlow({ ...branchFlow, connections: [
+      { id: 'bad', from: { stepId: 'br', output: 3 }, to: { stepId: 'a' } }
+    ] }, plugins);
+    assert.equal(unknownOutput.valid, false);
+    assert.ok(unknownOutput.problems.some((p) => /does not declare|needs at least one|cycle/i.test(p)));
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { getBuiltinPlugins, compilePlugin, pluginSummary } from '@processarr/core';
+import { getBuiltinPlugins, compilePlugin, pluginSummary, normalizeFlowDefinition } from '@processarr/core';
 
 const SETTING_DEFAULTS = {
   serverName: 'processarr',
@@ -51,6 +51,7 @@ export class Store {
       CREATE TABLE IF NOT EXISTS plugins (
         id TEXT PRIMARY KEY, slug TEXT NOT NULL, name TEXT NOT NULL,
         description TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT 'step',
+        category TEXT NOT NULL DEFAULT 'Utility',
         code TEXT NOT NULL, inputs TEXT NOT NULL DEFAULT '[]', outputs TEXT NOT NULL DEFAULT '[]',
         builtin INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
       );
@@ -88,6 +89,8 @@ export class Store {
     `);
     // Older databases created before Arr onboarding support need the Arr root path column.
     try { this.db.exec("ALTER TABLE libraries ADD COLUMN arr_root_path TEXT NOT NULL DEFAULT ''"); } catch (e) { /* column already exists */ }
+    // Older databases created before plugin categories need the category column.
+    try { this.db.exec("ALTER TABLE plugins ADD COLUMN category TEXT NOT NULL DEFAULT 'Utility'"); } catch (e) { /* column already exists */ }
   }
 
   seed() {
@@ -99,11 +102,19 @@ export class Store {
       if (!this.getSetting(key)) this.setSetting(key, value);
     }
     for (const builtin of getBuiltinPlugins()) {
-      if (!this.getPlugin(builtin.id)) {
-        this.db.prepare(`INSERT INTO plugins (id, slug, name, description, kind, code, inputs, outputs, builtin, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`).run(
-          builtin.id, builtin.slug, builtin.name, builtin.description, builtin.kind, builtin.code,
+      const existing = this.getPlugin(builtin.id);
+      const category = builtin.category || 'Utility';
+      if (!existing) {
+        this.db.prepare(`INSERT INTO plugins (id, slug, name, description, kind, category, code, inputs, outputs, builtin, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`).run(
+          builtin.id, builtin.slug, builtin.name, builtin.description, builtin.kind, category, builtin.code,
           JSON.stringify(builtin.inputs), JSON.stringify(builtin.outputs), now, now
+        );
+      } else if (existing.builtin) {
+        // Refresh built-in plugin definitions/categories when the shipped library changes.
+        this.db.prepare(`UPDATE plugins SET slug=?, name=?, description=?, kind=?, category=?, code=?, inputs=?, outputs=?, updated_at=? WHERE id=?`).run(
+          builtin.slug, builtin.name, builtin.description, builtin.kind, category, builtin.code,
+          JSON.stringify(builtin.inputs), JSON.stringify(builtin.outputs), now, builtin.id
         );
       }
     }
@@ -115,6 +126,15 @@ export class Store {
           { id: 'step-start', pluginId: 'builtin-start', inputs: { label: '' }, note: '' },
           { id: 'step-copy', pluginId: 'builtin-copy', inputs: { destFolder: '{{library.importPath}}', mode: 'copy', overwrite: true, preserveSubfolders: false }, note: '' },
           { id: 'step-end', pluginId: 'builtin-end', inputs: {}, note: '' }
+        ],
+        layout: {
+          'step-start': { x: 60, y: 80 },
+          'step-copy': { x: 300, y: 80 },
+          'step-end': { x: 540, y: 80 }
+        },
+        connections: [
+          { id: 'conn-1', from: { stepId: 'step-start', output: 1 }, to: { stepId: 'step-copy' } },
+          { id: 'conn-2', from: { stepId: 'step-copy', output: 1 }, to: { stepId: 'step-end' } }
         ]
       };
       this.db.prepare(`INSERT INTO flows (id, name, description, definition, builtin, revision, created_at, updated_at)
@@ -227,7 +247,11 @@ export class Store {
     let inputs = []; let outputs = [];
     try { inputs = JSON.parse(row.inputs || '[]'); } catch (e) {}
     try { outputs = JSON.parse(row.outputs || '[]'); } catch (e) {}
-    return { ...row, builtin: !!row.builtin, inputs, outputs };
+    let category = row.category || '';
+    if (!category) {
+      try { category = compilePlugin(row.code).category; } catch (e) { category = 'Utility'; }
+    }
+    return { ...row, builtin: !!row.builtin, category, inputs, outputs };
   }
   listPlugins() {
     return this.db.prepare('SELECT * FROM plugins ORDER BY builtin DESC, name').all().map((r) => this.rowToPlugin(r));
@@ -245,11 +269,11 @@ export class Store {
     const name = String(input.name || meta.name);
     const description = String(meta.description || input.description || '');
     if (existing) {
-      this.db.prepare('UPDATE plugins SET slug=?, name=?, description=?, kind=?, code=?, inputs=?, outputs=?, updated_at=? WHERE id=?').run(
-        slug, name, description, meta.kind, String(input.code), JSON.stringify(meta.inputs), JSON.stringify(meta.outputs), now, existing.id);
+      this.db.prepare('UPDATE plugins SET slug=?, name=?, description=?, kind=?, category=?, code=?, inputs=?, outputs=?, updated_at=? WHERE id=?').run(
+        slug, name, description, meta.kind, meta.category, String(input.code), JSON.stringify(meta.inputs), JSON.stringify(meta.outputs), now, existing.id);
     } else {
-      this.db.prepare('INSERT INTO plugins (id, slug, name, description, kind, code, inputs, outputs, builtin, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,0,?,?)').run(
-        id, slug, name, description, meta.kind, String(input.code), JSON.stringify(meta.inputs), JSON.stringify(meta.outputs), now, now);
+      this.db.prepare('INSERT INTO plugins (id, slug, name, description, kind, category, code, inputs, outputs, builtin, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,0,?,?)').run(
+        id, slug, name, description, meta.kind, meta.category, String(input.code), JSON.stringify(meta.inputs), JSON.stringify(meta.outputs), now, now);
     }
     this.bumpRevision();
     return this.getPlugin(existing ? existing.id : id);
@@ -272,6 +296,7 @@ export class Store {
     if (!row) return null;
     let definition = { name: row.name, description: row.description, steps: [] };
     try { definition = JSON.parse(row.definition); } catch (e) {}
+    try { definition = normalizeFlowDefinition(definition); } catch (e) { /* legacy/corrupt definitions are surfaced by validation later */ }
     return { ...row, builtin: !!row.builtin, definition };
   }
   listFlows() { return this.db.prepare('SELECT * FROM flows ORDER BY name').all().map((r) => this.rowToFlow(r)); }
@@ -280,29 +305,21 @@ export class Store {
     const now = this.now();
     const cur = id ? this.getFlow(id) : null;
     if (id && !cur) throw new Error('Flow not found');
-    const normalized = {
-      name: String(definition?.name || cur?.name || '').trim() || 'Unnamed Flow',
-      description: String(definition?.description || ''),
-      steps: Array.isArray(definition?.steps) ? definition.steps : []
-    };
+    const normalizedInput = normalizeFlowDefinition({
+      name: definition?.name || cur?.name || '',
+      description: definition?.description || '',
+      steps: Array.isArray(definition?.steps) ? definition.steps : [],
+      layout: definition?.layout || {},
+      ...(definition && Array.isArray(definition.connections) ? { connections: definition.connections } : {})
+    });
     const flowId = cur ? cur.id : (id || this.id('flow'));
-    const recordForLookup = normalized.steps.map((s, i) => ({ id: s.id || `step-${i + 1}`, pluginId: s.pluginId, inputs: s.inputs || {}, note: s.note || '' }));
-    const layout = {};
-    if (definition?.layout && typeof definition.layout === 'object') {
-      for (const step of recordForLookup) {
-        const pos = definition.layout[step.id];
-        if (!pos || typeof pos !== 'object') continue;
-        const x = Number(pos.x); const y = Number(pos.y);
-        if (Number.isFinite(x) && Number.isFinite(y)) layout[step.id] = { x: Math.round(x), y: Math.round(y) };
-      }
-    }
-    const definitionJson = JSON.stringify({ name: normalized.name, description: normalized.description, steps: recordForLookup, layout });
+    const definitionJson = JSON.stringify(normalizedInput);
     if (cur) {
       this.db.prepare('UPDATE flows SET name=?, description=?, definition=?, revision=?, updated_at=? WHERE id=?').run(
-        normalized.name, normalized.description, definitionJson, Number(cur.revision || 1) + 1, now, flowId);
+        normalizedInput.name, normalizedInput.description, definitionJson, Number(cur.revision || 1) + 1, now, flowId);
     } else {
       this.db.prepare(`INSERT INTO flows (id, name, description, definition, builtin, revision, created_at, updated_at)
-        VALUES (?, ?, ?, ?, 0, 1, ?, ?)`).run(flowId, normalized.name, normalized.description, definitionJson, now, now);
+        VALUES (?, ?, ?, ?, 0, 1, ?, ?)`).run(flowId, normalizedInput.name, normalizedInput.description, definitionJson, now, now);
     }
     const saved = this.getFlow(flowId);
     this.bumpRevision();

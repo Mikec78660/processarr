@@ -346,7 +346,7 @@ function pluginPreviewHtml(plugin, includeCode = true) {
   const outputs = plugin.outputs?.length ? plugin.outputs : [{ number: 1, label: 'Continue' }];
   const kind = plugin.kind || 'step';
   return `<div class="plugin-preview">
-    <h4>${esc(plugin.name || 'Plugin')} <span class="badge ${kind === 'start' ? 'online' : kind === 'end' ? 'success' : 'running'}">${esc(kind)}</span></h4>
+    <h4>${esc(plugin.name || 'Plugin')} <span class="badge ${kind === 'start' ? 'online' : kind === 'end' ? 'success' : 'running'}">${esc(kind)}</span> <span class="muted small">${esc(plugin.category || 'Utility')}</span></h4>
     <div class="pdesc">${esc(plugin.description || 'No description')}</div>
     ${pluginCanvasNodeHtml(plugin)}
     <div class="preview-grid">
@@ -357,7 +357,7 @@ function pluginPreviewHtml(plugin, includeCode = true) {
       </div>
       <div class="preview-col"><h5>Outputs (${outputs.length})</h5>
         ${outputs.map((o) => `<div class="preview-item"><span class="pname">Output ${esc(o.number)}</span><div class="phelp">${esc(o.label || '')}</div></div>`).join('')}
-        <div class="preview-item"><span class="pname">Execution contract</span><div class="phelp">Output 1 continues the flow; output 2 cleanly skips the rest of the flow. Inputs are resolved from defaults and flow step settings before run(ctx, inputs) is called.</div></div>
+        <div class="preview-item"><span class="pname">Execution contract</span><div class="phelp">Each output number follows the connections attached to that port on the flow canvas. Output 1 typically continues; output 2 (or any extra output) can branch to another path or cleanly stop when it has no connection. Inputs are resolved from defaults and flow step settings before run(ctx, inputs) is called.</div></div>
       </div>
     </div>
     ${includeCode && plugin.code ? `<details><summary class="small muted" style="cursor:pointer;margin-top:8px">Plugin code</summary><pre class="code">${esc(plugin.code)}</pre></details>` : ''}
@@ -498,18 +498,33 @@ function openImportModal(kind) {
 }
 
 // ---------- Plugins tab ----------
+const PLUGIN_CATEGORY_ORDER = ['Flow', 'File', 'Utility', 'FFmpeg', 'Audio', 'Video', 'Subtitles', 'Metadata'];
+function pluginCategoryRank(cat) {
+  const i = PLUGIN_CATEGORY_ORDER.indexOf(cat);
+  return i === -1 ? PLUGIN_CATEGORY_ORDER.length : i;
+}
+function groupedPluginCardsHtml(plugins) {
+  const categories = [...new Set(plugins.map((p) => p.category || 'Utility'))]
+    .sort((a, b) => pluginCategoryRank(a) - pluginCategoryRank(b) || a.localeCompare(b));
+  return categories.map((cat) => {
+    const items = plugins.filter((p) => (p.category || 'Utility') === cat)
+      .sort((a, b) => Number(b.builtin) - Number(a.builtin) || String(a.name).localeCompare(String(b.name)));
+    return `<div class="plugin-category-head"><h2>${esc(cat)}</h2><span class="muted small">${items.length} plugin${items.length === 1 ? '' : 's'}</span></div>
+      ${items.map((p) => `<div class="flow-card">
+        <div class="flow-card-head">
+          <div><div class="flow-name">${esc(p.name)} <span class="badge ${p.builtin ? 'online' : 'running'}">${p.builtin ? 'built-in' : 'local'}</span> <span class="muted small">${esc(p.category || 'Utility')} · ${esc(p.kind)} · ${esc(p.slug)}</span></div>
+          <div class="flow-desc">${esc(p.description || '')}</div></div>
+          <div class="btn-row"><button class="btn small" data-plugin-export="${attr(p.id)}">Export</button>${p.builtin ? '' : `<button class="btn small" data-plugin-edit="${attr(p.id)}">Edit</button><button class="btn small danger" data-plugin-delete="${attr(p.id)}">Delete</button>`}</div>
+        </div>
+        ${pluginPreviewHtml(p, true)}
+      </div>`).join('')}`;
+  }).join('');
+}
 async function renderPluginsTab() {
   await refreshBase();
-  view.innerHTML = `<div class="page-head"><div><h1>Plugins</h1><p>ProcessArr plugins are plain JavaScript pasted in the flow editor — much simpler than Tdarr's folder layout. Export/import them as JSON; the canvas preview shows each plugin's input and output ports.</p></div>
+  view.innerHTML = `<div class="page-head"><div><h1>Plugins</h1><p>ProcessArr's plugin library mirrors Tdarr's flow plugins, grouped into the same categories (Flow, File, Utility, FFmpeg, Audio, Video, Subtitles, Metadata). Plugins are plain JavaScript and can be edited inline; export/import them as JSON. The canvas preview shows each plugin's shape with input and output ports.</p></div>
     <div class="btn-row"><button class="btn" id="pluginImport">Import Plugins</button><button class="btn" id="pluginExportAll">Export All</button><button class="btn primary" id="pluginNew">+ New Local Plugin</button></div></div>
-    ${state.plugins.map((p) => `<div class="flow-card">
-      <div class="flow-card-head">
-        <div><div class="flow-name">${esc(p.name)} <span class="badge ${p.builtin ? 'online' : 'running'}">${p.builtin ? 'built-in' : 'local'}</span> <span class="muted small">${esc(p.kind)} · ${esc(p.slug)}</span></div>
-        <div class="flow-desc">${esc(p.description || '')}</div></div>
-        <div class="btn-row"><button class="btn small" data-plugin-export="${attr(p.id)}">Export</button>${p.builtin ? '' : `<button class="btn small" data-plugin-edit="${attr(p.id)}">Edit</button><button class="btn small danger" data-plugin-delete="${attr(p.id)}">Delete</button>`}</div>
-      </div>
-      ${pluginPreviewHtml(p, true)}
-    </div>`).join('')}`;
+    ${groupedPluginCardsHtml(state.plugins)}`;
   document.getElementById('pluginImport').addEventListener('click', () => openImportModal('plugins'));
   document.getElementById('pluginExportAll').addEventListener('click', exportAllPlugins);
   document.getElementById('pluginNew').addEventListener('click', () => openPluginModal(null));
@@ -563,24 +578,6 @@ function openPluginModal(plugin) {
 // ---------- Flows ----------
 const FLOW_NODE_W = 210;
 const FLOW_NODE_H = 82;
-function defaultFlowDefinition() {
-  return {
-    name: 'New flow', description: '', layout: {},
-    steps: [
-      { id: 'step-start', pluginId: 'builtin-start', inputs: { label: '' }, note: '' },
-      { id: 'step-copy', pluginId: 'builtin-copy', inputs: { destFolder: '{{library.importPath}}', mode: 'copy', overwrite: true, preserveSubfolders: false }, note: '' },
-      { id: 'step-end', pluginId: 'builtin-end', inputs: {}, note: '' }
-    ]
-  };
-}
-function flowChips(def) {
-  const steps = def.steps || [];
-  return steps.map((s, i) => {
-    const p = pluginById(s.pluginId);
-    const chip = `<span class="flow-chip"><span class="num">${i + 1}</span>${esc(p?.name || s.pluginId || 'unknown')}</span>`;
-    return i < steps.length - 1 ? `${chip}<span class="flow-arrow">→</span>` : chip;
-  }).join('');
-}
 function ensureFlowLayout(def) {
   if (!def.layout || typeof def.layout !== 'object') def.layout = {};
   const steps = def.steps || [];
@@ -588,7 +585,7 @@ function ensureFlowLayout(def) {
     if (!step.id) step.id = `step-${Date.now().toString(36)}-${i}`;
     if (def.layout[step.id]) return;
     const prev = i > 0 ? def.layout[steps[i - 1].id] : null;
-    let candidate = prev ? { x: prev.x + FLOW_NODE_W + 70, y: prev.y } : { x: 36, y: 80 };
+    let candidate = prev ? { x: prev.x + FLOW_NODE_W + 70, y: prev.y } : { x: 60, y: 80 };
     for (let tries = 0; tries < 12; tries += 1) {
       const overlaps = Object.entries(def.layout).some(([id, p]) => id !== step.id
         && Math.abs(Number(p.x) - candidate.x) < FLOW_NODE_W + 18
@@ -601,6 +598,12 @@ function ensureFlowLayout(def) {
   for (const key of Object.keys(def.layout)) {
     if (!steps.some((s) => s.id === key)) delete def.layout[key];
   }
+  if (!Array.isArray(def.connections)) {
+    def.connections = [];
+    for (let i = 0; i < steps.length - 1; i += 1) {
+      def.connections.push({ id: `conn-${i + 1}`, from: { stepId: steps[i].id, output: 1 }, to: { stepId: steps[i + 1].id } });
+    }
+  }
   return def.layout;
 }
 function flowNodePositions(def) {
@@ -608,50 +611,74 @@ function flowNodePositions(def) {
   const layout = def.layout && typeof def.layout === 'object' ? def.layout : {};
   return steps.map((step, i) => {
     const p = layout[step.id];
-    const x = p && Number.isFinite(Number(p.x)) ? Number(p.x) : 36 + i * 280;
+    const x = p && Number.isFinite(Number(p.x)) ? Number(p.x) : 60 + i * 280;
     const y = p && Number.isFinite(Number(p.y)) ? Number(p.y) : 80;
     return { step, i, x, y };
   });
 }
-function flowLinksInner(nodes) {
+function flowNodeOutputsFor(step) {
+  const p = pluginById(step.pluginId);
+  if (!p) return [{ number: 1, label: 'Continue' }];
+  if (p.kind === 'end') return [];
+  return p.outputs?.length ? p.outputs : [{ number: 1, label: 'Continue' }];
+}
+function flowNodeThumbHeight(step) {
+  const outputs = flowNodeOutputsFor(step);
+  return Math.max(FLOW_NODE_H, 38 + outputs.length * 20 + 12);
+}
+function flowLinksInner(def, nodes) {
   let out = '';
-  for (let i = 0; i < nodes.length - 1; i += 1) {
-    const a = nodes[i]; const b = nodes[i + 1];
-    const x1 = a.x + FLOW_NODE_W; const y1 = a.y + 28;
-    const x2 = b.x; const y2 = b.y + 41;
+  const byId = new Map(nodes.map((n) => [n.step.id, n]));
+  for (const conn of def.connections || []) {
+    const a = byId.get(conn.from?.stepId);
+    const b = byId.get(conn.to?.stepId);
+    if (!a || !b) continue;
+    const outputs = flowNodeOutputsFor(a.step);
+    const idx = outputs.findIndex((o) => Number(o.number) === Number(conn.from?.output));
+    const outIdx = idx < 0 ? 0 : idx;
+    const x1 = a.x + FLOW_NODE_W;
+    const y1 = a.y + 25 + outIdx * 20;
+    const x2 = b.x;
+    const y2 = b.y + 38;
     const dx = Math.max(45, Math.abs(x2 - x1) * 0.5);
-    out += `<path class="flow-link" d="M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}"/>`;
+    const outNum = Number(conn.from?.output) || 1;
+    out += `<path class="flow-link out-${esc(outNum)}" d="M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}"/>`;
   }
   return out;
 }
-function flowStageMetrics(nodes) {
-  const maxX = nodes.length ? Math.max(...nodes.map((n) => n.x + FLOW_NODE_W)) : FLOW_NODE_W;
-  const maxY = nodes.length ? Math.max(...nodes.map((n) => n.y + FLOW_NODE_H)) : FLOW_NODE_H;
-  return { w: Math.max(760, maxX + 70), h: Math.max(340, maxY + 80) };
-}
 function flowThumbnailHtml(def) {
+  ensureFlowLayout(def);
   const nodes = flowNodePositions(def);
   if (!nodes.length) return '<div class="empty">No steps yet.</div>';
   const minX = Math.min(...nodes.map((n) => n.x));
   const minY = Math.min(...nodes.map((n) => n.y));
   const maxX = Math.max(...nodes.map((n) => n.x + FLOW_NODE_W));
-  const maxY = Math.max(...nodes.map((n) => n.y + FLOW_NODE_H));
+  const maxY = Math.max(...nodes.map((n) => n.y + flowNodeThumbHeight(n.step)));
   const width = Math.max(520, maxX - minX + 140);
   const height = Math.max(200, maxY - minY + 90);
   const nodeMarkup = nodes.map(({ step, i, x, y }) => {
     const p = pluginById(step.pluginId);
+    const outputs = flowNodeOutputsFor(step);
+    const nh = flowNodeThumbHeight(step);
     const title = esc(String(p?.name || step.pluginId || 'Unknown').slice(0, 27));
     const kind = esc(p?.kind || 'step');
+    const inputPort = p?.kind === 'start' ? '' : `<circle cx="${x}" cy="${y + 38}" r="5" class="thumb-port"/>`;
+    const outputPorts = outputs.map((o, idx) => `<circle cx="${x + FLOW_NODE_W}" cy="${y + 25 + idx * 20}" r="5" class="thumb-port out-${esc(o.number)}"/>`).join('');
     return `<g class="thumb-node">
-      <rect x="${x}" y="${y}" width="${FLOW_NODE_W}" height="${FLOW_NODE_H}" rx="9"/>
+      <rect x="${x}" y="${y}" width="${FLOW_NODE_W}" height="${nh}" rx="9"/>
       <text x="${x + 14}" y="${y + 25}" class="thumb-title">${title}</text>
       <text x="${x + 14}" y="${y + 44}" class="thumb-kind">${kind}</text>
-      <text x="${x + 14}" y="${y + 64}" class="thumb-meta">Step ${i + 1}</text>
-      <circle cx="${x}" cy="${y + 41}" r="5" class="thumb-port"/>
-      <circle cx="${x + FLOW_NODE_W}" cy="${y + 28}" r="5" class="thumb-port"/>
+      <text x="${x + 14}" y="${y + 64}" class="thumb-meta">Node ${i + 1}${step.note ? ` · ${esc(String(step.note).slice(0, 18))}` : ''}</text>
+      ${inputPort}${outputPorts}
     </g>`;
   }).join('');
-  return `<div class="flow-thumb"><svg viewBox="${minX - 24} ${minY - 18} ${width} ${height}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Flow layout canvas preview">${flowLinksInner(nodes)}${nodeMarkup}</svg></div>`;
+  return `<div class="flow-thumb"><svg viewBox="${minX - 24} ${minY - 18} ${width} ${height}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Flow layout canvas preview">${flowLinksInner(def, nodes)}${nodeMarkup}</svg></div>`;
+}
+function flowChips(def) {
+  return (def.steps || []).map((s, i) => {
+    const p = pluginById(s.pluginId);
+    return `<span class="flow-chip"><span class="num">${i + 1}</span>${esc(p?.name || s.pluginId || 'unknown')}</span>`;
+  }).join('');
 }
 function flowExportPayloadFromDef(def) {
   const steps = (def.steps || []).map((s) => ({
@@ -660,12 +687,14 @@ function flowExportPayloadFromDef(def) {
   }));
   return {
     format: 'processarr-flow', version: 1,
-    flow: { name: String(def.name || 'Unnamed Flow'), description: String(def.description || ''), steps, layout: def.layout || {} }
+    flow: {
+      name: String(def.name || 'Unnamed Flow'),
+      description: String(def.description || ''),
+      steps,
+      layout: def.layout || {},
+      connections: def.connections || []
+    }
   };
-}
-function exportFlowFileFromDef(def) {
-  downloadJson(safeFilename(def.name || 'flow'), flowExportPayloadFromDef(def));
-  toast(`Exported flow ${def.name || ''} as JSON`);
 }
 async function exportFlowById(id) {
   try {
@@ -681,342 +710,43 @@ async function exportAllFlows() {
     toast(`Exported ${res.flows?.length || 0} flows to JSON`);
   } catch (e) { toast(e.message, 'error'); }
 }
+function openFlowEditorWindow(flow) {
+  const url = flow ? `/editor.html?flowId=${encodeURIComponent(flow.id)}` : '/editor.html?new=1';
+  const name = flow ? `processarr-flow-${flow.id}` : `processarr-flow-new-${Date.now()}`;
+  const win = window.open(url, name, 'width=1520,height=960,menubar=no,toolbar=no,location=yes,resizable=yes,scrollbars=no');
+  if (!win) { toast('Popup blocked — allow popups for ProcessArr to open the flow editor window', 'error'); return; }
+  win.focus();
+}
+
+window.addEventListener('message', (event) => {
+  if (event.origin !== location.origin || event.data?.type !== 'processarr-flow-saved') return;
+  refreshBase().then(() => { if (state.tab === 'flows') renderFlowsTab(); }).catch(() => {});
+});
 
 async function renderFlowsTab() {
   await refreshBase();
-  view.innerHTML = `<div class="page-head"><div><h1>Flows</h1><p>Each library runs its own flow. Flows are laid out on a visual canvas like Tdarr: nodes are plugins, with input/output connection points and links between steps. Save, export and import flows as JSON.</p></div>
+  view.innerHTML = `<div class="page-head"><div><h1>Flows</h1><p>Each library runs its own flow. Flows use a Tdarr-style canvas: drag plugins from the categorized library, zoom and pan the canvas, and draw connections between plugin ports. Editing opens in a separate browser window. Save, export and import flows as JSON.</p></div>
     <div class="btn-row"><button class="btn" id="flowImport">Import Flows</button><button class="btn" id="flowExportAll">Export All</button><button class="btn primary" id="flowNew">+ New Flow</button></div></div>
     ${state.flows.length ? state.flows.map((f) => `<div class="flow-card">
       <div class="flow-card-head">
         <div><div class="flow-name">${esc(f.name)} ${f.valid ? '<span class="badge success">valid</span>' : '<span class="badge failed">invalid</span>'}</div>
           <div class="flow-desc">${esc(f.description || '')}</div></div>
-        <div class="btn-row"><button class="btn small" data-flow-edit="${attr(f.id)}">Edit</button><button class="btn small" data-flow-export="${attr(f.id)}">Export</button><button class="btn small danger" data-flow-delete="${attr(f.id)}">Delete</button></div>
+        <div class="btn-row"><button class="btn small" data-flow-edit="${attr(f.id)}" title="Open this flow in a new browser window">Edit in new window ↗</button><button class="btn small" data-flow-export="${attr(f.id)}">Export</button><button class="btn small danger" data-flow-delete="${attr(f.id)}">Delete</button></div>
       </div>
       ${flowThumbnailHtml(f.definition)}
       <div class="flow-steps">${flowChips(f.definition)}</div>
       ${f.valid ? '' : `<div class="hint-box warn">${esc((f.problems || []).join('; '))}</div>`}
-      <div class="small muted">${esc((f.definition.steps || []).length)} steps · revision ${esc(f.revision)}</div>
-    </div>`).join('') : '<div class="panel"><div class="empty">No flows yet. Create one starting with Start, Copy File To Folder and End, or import a flow JSON.</div></div>'}`;
+      <div class="small muted">${esc((f.definition.steps || []).length)} plugins · ${esc((f.definition.connections || []).length)} connections · revision ${esc(f.revision)}</div>
+    </div>`).join('') : '<div class="panel"><div class="empty">No flows yet. Create one starting with Start and End, or import a flow JSON.</div></div>'}`;
   document.getElementById('flowImport').addEventListener('click', () => openImportModal('flows'));
   document.getElementById('flowExportAll').addEventListener('click', exportAllFlows);
-  document.getElementById('flowNew').addEventListener('click', () => openFlowEditor(null));
-  view.querySelectorAll('[data-flow-edit]').forEach((b) => b.addEventListener('click', () => openFlowEditor(flowById(b.dataset.flowEdit))));
+  document.getElementById('flowNew').addEventListener('click', () => openFlowEditorWindow(null));
+  view.querySelectorAll('[data-flow-edit]').forEach((b) => b.addEventListener('click', () => openFlowEditorWindow(flowById(b.dataset.flowEdit))));
   view.querySelectorAll('[data-flow-export]').forEach((b) => b.addEventListener('click', () => exportFlowById(b.dataset.flowExport)));
   view.querySelectorAll('[data-flow-delete]').forEach((b) => b.addEventListener('click', async () => {
     if (!confirm('Delete this flow?')) return;
     try { await api(`/api/flows/${b.dataset.flowDelete}`, { method: 'DELETE' }); toast('Flow deleted'); await renderFlowsTab(); } catch (e) { toast(e.message, 'error'); }
   }));
-}
-
-function flowCanvasNodeHtml(step, index, x, y) {
-  const plugin = pluginById(step.pluginId);
-  const outputs = plugin?.outputs?.length ? plugin.outputs : [{ number: 1, label: 'Continue' }];
-  const selected = state.editingFlow?.selectedStepId === step.id;
-  const kind = plugin?.kind || 'step';
-  const badgeClass = kind === 'start' ? 'online' : kind === 'end' ? 'success' : 'running';
-  return `<div class="flow-node ${selected ? 'selected' : ''} ${plugin ? '' : 'invalid'}" data-flow-node="${attr(step.id)}" style="left:${x}px;top:${y}px">
-    <span class="flow-port flow-port-in" title="Input connection point"></span>
-    <div class="flow-node-head"><span class="flow-node-title">${esc(plugin?.name || step.pluginId || 'Unknown plugin')}</span><span class="flow-node-kind ${badgeClass}">${esc(kind)}</span></div>
-    <div class="flow-node-sub">${esc(String(plugin?.description || (plugin ? '' : 'Plugin not found — select a plugin in the inspector.')).slice(0, 105))}</div>
-    <div class="flow-node-meta">Step ${index + 1}${step.note ? ` · ${esc(String(step.note).slice(0, 42))}` : ''}</div>
-    <div class="flow-node-outputs">${outputs.map((o, idx) => `<span class="flow-port flow-port-out" style="top:${18 + idx * 20}px" title="Output ${esc(o.number)}: ${esc(o.label || '')}"><b>${esc(o.number)}</b></span>`).join('')}</div>
-  </div>`;
-}
-function updateFlowCanvasGeometry() {
-  if (!state.editingFlow) return;
-  const nodes = flowNodePositions(state.editingFlow.def);
-  const metrics = flowStageMetrics(nodes);
-  const stage = document.getElementById('feCanvasStage');
-  const svg = stage?.querySelector('svg.flow-links');
-  if (stage) { stage.style.width = `${metrics.w}px`; stage.style.height = `${metrics.h}px`; }
-  if (svg) {
-    svg.setAttribute('width', String(metrics.w)); svg.setAttribute('height', String(metrics.h));
-    svg.setAttribute('viewBox', `0 0 ${metrics.w} ${metrics.h}`);
-    svg.innerHTML = flowLinksInner(nodes);
-  }
-}
-function renderFlowCanvasEditor() {
-  const container = document.getElementById('feCanvas');
-  if (!container || !state.editingFlow) return;
-  const def = state.editingFlow.def;
-  ensureFlowLayout(def);
-  const nodes = flowNodePositions(def);
-  if (nodes.length && !nodes.some((n) => n.step.id === state.editingFlow.selectedStepId)) {
-    state.editingFlow.selectedStepId = nodes[0].step.id;
-  }
-  const metrics = flowStageMetrics(nodes);
-  container.innerHTML = `<div class="flow-canvas-stage" id="feCanvasStage" style="width:${metrics.w}px;height:${metrics.h}px">
-    <svg class="flow-links" width="${metrics.w}" height="${metrics.h}" viewBox="0 0 ${metrics.w} ${metrics.h}" aria-hidden="true">${flowLinksInner(nodes)}</svg>
-    ${nodes.map(({ step, i, x, y }) => flowCanvasNodeHtml(step, i, x, y)).join('')}
-  </div>`;
-  bindFlowCanvasDrag(container);
-}
-function selectFlowStep(id) {
-  if (!state.editingFlow) return;
-  state.editingFlow.selectedStepId = id;
-  renderFlowCanvasEditor();
-  renderFlowInspector();
-}
-function bindFlowCanvasDrag(container) {
-  container.querySelectorAll('.flow-node').forEach((node) => {
-    node.addEventListener('pointerdown', (e) => {
-      if (e.target.closest('button')) return;
-      const id = node.dataset.flowNode;
-      const pos = state.editingFlow.def.layout[id];
-      if (!pos) return;
-      const start = { x: e.clientX, y: e.clientY, px: Number(pos.x), py: Number(pos.y) };
-      let moved = false;
-      try { node.setPointerCapture(e.pointerId); } catch (err) {}
-      const onMove = (ev) => {
-        moved = true;
-        pos.x = Math.max(8, Math.round(start.px + ev.clientX - start.x));
-        pos.y = Math.max(8, Math.round(start.py + ev.clientY - start.y));
-        node.style.left = `${pos.x}px`;
-        node.style.top = `${pos.y}px`;
-        updateFlowCanvasGeometry();
-      };
-      const finish = () => {
-        node.removeEventListener('pointermove', onMove);
-        node.removeEventListener('pointerup', finish);
-        node.removeEventListener('pointercancel', finish);
-        if (moved) selectFlowStep(id);
-      };
-      node.addEventListener('pointermove', onMove);
-      node.addEventListener('pointerup', finish);
-      node.addEventListener('pointercancel', finish);
-    });
-    node.addEventListener('click', (e) => {
-      if (e.target.closest('button')) return;
-      selectFlowStep(node.dataset.flowNode);
-    });
-  });
-}
-function renderFlowInspector() {
-  const box = document.getElementById('feInspector');
-  if (!box || !state.editingFlow) return;
-  const steps = state.editingFlow.def.steps;
-  if (!steps.length) {
-    box.innerHTML = '<div class="empty">No steps yet. Add Start, steps, then End.</div>';
-    return;
-  }
-  let idx = steps.findIndex((s) => s.id === state.editingFlow.selectedStepId);
-  if (idx < 0) { idx = 0; state.editingFlow.selectedStepId = steps[0].id; }
-  const step = steps[idx];
-  const plugin = pluginById(step.pluginId);
-  const options = [...state.plugins].sort((a, b) => ({ start: 0, step: 1, end: 2 }[a.kind] ?? 1) - ({ start: 0, step: 1, end: 2 }[b.kind] ?? 1) || Number(b.builtin) - Number(a.builtin) || a.name.localeCompare(b.name)).map((p) => `<option value="${attr(p.id)}" ${p.id === step.pluginId ? 'selected' : ''}>${esc(p.name)} · ${esc(p.kind)}${p.builtin ? ' · built-in' : ' · local'}</option>`).join('');
-  const fields = plugin ? (plugin.inputs || []).map((def) => inputFieldHtml(def, step.inputs?.[def.name], idx)).join('') : '<div class="hint-box warn">Unknown plugin — select a plugin.</div>';
-  box.innerHTML = `<div class="inspector-head"><div><strong>Step ${idx + 1}</strong><div class="small muted mono">${esc(step.id)}</div></div><div class="btn-row"><button class="btn small" id="feMoveUp" ${idx === 0 ? 'disabled' : ''}>↑</button><button class="btn small" id="feMoveDown" ${idx === steps.length - 1 ? 'disabled' : ''}>↓</button><button class="btn small danger" id="feRemoveStep">Remove</button></div></div>
-    <div class="field" style="margin-bottom:10px"><label>Plugin</label><select id="feStepPlugin">${options}</select></div>
-    ${plugin ? `<div class="hint-box" style="margin-bottom:10px">${esc(plugin.description || '')}</div>` : ''}
-    <div class="subgrid">${fields || '<div class="muted small">This plugin has no inputs.</div>'}<div class="field full"><label>Step note</label><input type="text" id="feStepNote" value="${attr(step.note || '')}" placeholder="Why this step is here"></div></div>
-    ${plugin ? `<details class="inspector-preview"><summary class="small muted" style="cursor:pointer">Plugin canvas node &amp; settings preview</summary>${pluginPreviewHtml(plugin, true)}</details>` : ''}`;
-  document.getElementById('feStepPlugin').addEventListener('change', (e) => {
-    step.pluginId = e.target.value;
-    step.inputs = defaultsForPlugin(pluginById(step.pluginId));
-    renderFlowCanvasEditor();
-    renderFlowInspector();
-    scheduleFlowPreview();
-  });
-  box.querySelectorAll('[data-input]').forEach((inp) => {
-    const handler = () => {
-      step.inputs = step.inputs || {};
-      step.inputs[inp.dataset.input] = inp.type === 'checkbox' ? inp.checked : inp.value;
-      scheduleFlowPreview();
-    };
-    inp.addEventListener('input', handler);
-    inp.addEventListener('change', handler);
-  });
-  document.getElementById('feStepNote').addEventListener('input', (e) => {
-    step.note = e.target.value;
-    const node = document.querySelector(`.flow-node[data-flow-node="${CSS.escape(step.id)}"] .flow-node-meta`);
-    if (node) node.textContent = `Step ${idx + 1}${step.note ? ` · ${step.note.slice(0, 42)}` : ''}`;
-  });
-  document.getElementById('feMoveUp').addEventListener('click', () => {
-    if (idx <= 0) return;
-    [steps[idx - 1], steps[idx]] = [steps[idx], steps[idx - 1]];
-    renderFlowCanvasEditor(); renderFlowInspector(); scheduleFlowPreview();
-  });
-  document.getElementById('feMoveDown').addEventListener('click', () => {
-    if (idx >= steps.length - 1) return;
-    [steps[idx + 1], steps[idx]] = [steps[idx], steps[idx + 1]];
-    renderFlowCanvasEditor(); renderFlowInspector(); scheduleFlowPreview();
-  });
-  document.getElementById('feRemoveStep').addEventListener('click', () => {
-    steps.splice(idx, 1);
-    state.editingFlow.selectedStepId = steps[Math.min(idx, steps.length - 1)]?.id || null;
-    renderFlowCanvasEditor(); renderFlowInspector(); scheduleFlowPreview();
-  });
-}
-
-function openFlowEditor(flow) {
-  const def = flow?.definition ? JSON.parse(JSON.stringify(flow.definition)) : defaultFlowDefinition();
-  ensureFlowLayout(def);
-  state.editingFlow = { id: flow?.id || null, def, selectedStepId: def.steps[0]?.id || null };
-  modalRoot.innerHTML = `<div class="modal-overlay"><div class="modal flow-editor-modal"><div class="modal-head"><h2>${flow ? `Edit Flow · ${esc(flow.name)}` : 'New Flow'}</h2><button class="close-x" data-close>×</button></div>
-    <div class="modal-body">
-      <div class="hint-box">Build the flow on the visual canvas like Tdarr: nodes are plugins with an input port on the left and output ports on the right, linked in order from <strong>Start → steps → End</strong>. Drag nodes to lay them out, click a node to edit its plugin settings below, or paste a local plugin inline. Save the flow or export it as JSON.</div>
-      <div class="form-grid">
-        <div class="field"><label>Flow name <span class="req">*</span></label><input type="text" id="feName" value="${attr(def.name || '')}"></div>
-        <div class="field"><label>Description</label><input type="text" id="feDesc" value="${attr(def.description || '')}"></div>
-      </div>
-      <div class="flow-editor-toolbar">
-        <select id="feAddSelect" style="max-width:340px"></select>
-        <button class="btn" id="feAddStep">+ Add step</button>
-        <button class="btn" id="feNewPlugin">New local plugin</button>
-        <button class="btn" id="feExport">Export JSON</button>
-      </div>
-      <div id="fePluginCreator" class="step-editor" hidden>
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><strong>Create a local plugin right in the flow editor</strong><button class="btn small ghost" id="feCreatorClose">Cancel</button></div>
-        <div class="form-grid one">
-          <div class="field"><label>Plugin name (optional if returned by code)</label><input type="text" id="fePlugName" placeholder="Log File"></div>
-          <div class="field"><label>Plugin code</label><textarea id="fePlugCode" class="mono" style="min-height:220px" spellcheck="false">return {\n  name: 'Log File',\n  description: 'Logs the working file path and continues.',\n  kind: 'step',\n  inputs: [{ name: 'prefix', label: 'Prefix', type: 'text', default: 'Processing' }],\n  outputs: [{ number: 1, label: 'Continue' }],\n  async run(ctx, inputs) { ctx.log(inputs.prefix + ': ' + (ctx.workingFile || ctx.filePath)); return { output: 1 }; }\n};</textarea></div>
-        </div>
-        <div class="btn-row" style="margin:9px 0"><button class="btn" id="fePlugPreviewBtn">Preview plugin</button><button class="btn primary" id="fePlugSaveBtn">Save plugin</button></div>
-        <div id="fePlugPreview"></div>
-      </div>
-      <div class="flow-editor-grid">
-        <div class="flow-canvas-panel">
-          <div class="canvas-toolbar"><span class="canvas-label">Flow layout canvas</span><span class="small muted">Drag nodes to arrange · click to inspect</span></div>
-          <div id="feCanvas" class="flow-canvas"></div>
-        </div>
-        <div id="feInspector" class="flow-inspector"></div>
-      </div>
-      <div id="fePreviewErrors" style="margin-top:10px"></div>
-    </div>
-    <div class="modal-foot"><span id="feProblems" class="small" style="margin-right:auto;color:var(--red)"></span><button class="btn" data-close>Cancel</button><button class="btn" id="feExportFoot">Export JSON</button><button class="btn primary" id="feSave">Save Flow</button></div></div></div>`;
-  bindModalClose();
-  document.getElementById('feName').addEventListener('input', (e) => { state.editingFlow.def.name = e.target.value; });
-  document.getElementById('feDesc').addEventListener('input', (e) => { state.editingFlow.def.description = e.target.value; });
-  renderFlowAddSelect();
-  renderFlowCanvasEditor();
-  renderFlowInspector();
-  scheduleFlowPreview();
-  document.getElementById('feAddStep').addEventListener('click', () => {
-    const pluginId = document.getElementById('feAddSelect').value;
-    const plugin = pluginById(pluginId);
-    if (!plugin) return toast('Choose a plugin first', 'error');
-    const inputs = defaultsForPlugin(plugin);
-    const step = { id: `step-${Date.now().toString(36)}-${state.editingFlow.def.steps.length}`, pluginId, inputs, note: '' };
-    const steps = state.editingFlow.def.steps;
-    if (plugin.kind === 'end') steps.push(step);
-    else if (plugin.kind === 'start') steps.unshift(step);
-    else {
-      const endIdx = steps.findIndex((s) => pluginById(s.pluginId)?.kind === 'end');
-      if (endIdx >= 0) steps.splice(endIdx, 0, step);
-      else steps.push(step);
-    }
-    ensureFlowLayout(state.editingFlow.def);
-    state.editingFlow.selectedStepId = step.id;
-    renderFlowCanvasEditor();
-    renderFlowInspector();
-    scheduleFlowPreview();
-  });
-  const creator = document.getElementById('fePluginCreator');
-  document.getElementById('feNewPlugin').addEventListener('click', () => { creator.hidden = !creator.hidden; });
-  document.getElementById('feCreatorClose').addEventListener('click', () => { creator.hidden = true; });
-  const previewCreator = async () => {
-    const code = document.getElementById('fePlugCode').value;
-    const box = document.getElementById('fePlugPreview');
-    box.innerHTML = '<div class="muted small">Compiling…</div>';
-    try {
-      const res = await api('/api/plugins/preview', { method: 'POST', body: { code } });
-      const previewPlugin = { ...res.plugin, code, name: document.getElementById('fePlugName').value.trim() || res.plugin.name };
-      box.innerHTML = pluginPreviewHtml(previewPlugin, true);
-    } catch (e) { box.innerHTML = `<div class="hint-box warn">${esc(e.message)}</div>`; }
-  };
-  document.getElementById('fePlugPreviewBtn').addEventListener('click', previewCreator);
-  document.getElementById('fePlugSaveBtn').addEventListener('click', async () => {
-    const name = document.getElementById('fePlugName').value.trim();
-    const code = document.getElementById('fePlugCode').value;
-    try {
-      const res = await api('/api/plugins', { method: 'POST', body: { name, code } });
-      await refreshBase();
-      creator.hidden = true;
-      toast(`Plugin "${res.plugin.name}" saved — add it as a step from the dropdown`);
-      renderFlowAddSelect(res.plugin.id);
-      renderFlowCanvasEditor(); renderFlowInspector(); scheduleFlowPreview();
-    } catch (e) { toast(e.message, 'error'); document.getElementById('fePlugPreview').innerHTML = `<div class="hint-box warn">${esc(e.message)}</div>`; }
-  });
-  const exportCurrent = () => {
-    const def = state.editingFlow.def;
-    def.name = document.getElementById('feName').value.trim() || def.name;
-    def.description = document.getElementById('feDesc').value.trim();
-    exportFlowFileFromDef(def);
-  };
-  document.getElementById('feExport').addEventListener('click', exportCurrent);
-  document.getElementById('feExportFoot').addEventListener('click', exportCurrent);
-  document.getElementById('feSave').addEventListener('click', async () => {
-    const def = state.editingFlow.def;
-    def.name = document.getElementById('feName').value.trim();
-    def.description = document.getElementById('feDesc').value.trim();
-    const problemsEl = document.getElementById('feProblems');
-    try {
-      const payload = { definition: def };
-      if (state.editingFlow.id) await api(`/api/flows/${state.editingFlow.id}`, { method: 'PUT', body: payload });
-      else await api('/api/flows', { method: 'POST', body: payload });
-      closeModal(); toast('Flow saved — server definition revision bumped, nodes update automatically'); await renderFlowsTab();
-    } catch (e) {
-      problemsEl.textContent = e.data?.problems ? e.data.problems.join('; ') : e.message;
-      toast(e.message, 'error');
-    }
-  });
-}
-function defaultsForPlugin(plugin) {
-  const inputs = {};
-  for (const def of plugin?.inputs || []) inputs[def.name] = def.default !== undefined ? def.default : '';
-  return inputs;
-}
-function renderFlowAddSelect(selectId) {
-  const sel = document.getElementById('feAddSelect');
-  if (!sel) return;
-  const order = { start: 0, step: 1, end: 2 };
-  const sorted = [...state.plugins].sort((a, b) => (order[a.kind] ?? 1) - (order[b.kind] ?? 1) || Number(b.builtin) - Number(a.builtin) || a.name.localeCompare(b.name));
-  sel.innerHTML = sorted.map((p) => `<option value="${attr(p.id)}">${esc(p.name)} · ${esc(p.kind)}${p.builtin ? ' · built-in' : ' · local'}</option>`).join('');
-  if (selectId) sel.value = selectId;
-}
-function inputFieldHtml(def, value, stepIndex) {
-  const val = value !== undefined ? value : def.default;
-  const data = `data-step="${stepIndex}" data-input="${attr(def.name)}"`;
-  if (def.type === 'checkbox') {
-    return `<div class="field"><label class="check-row"><input type="checkbox" ${data} ${val === true || val === 'true' || val === 'on' ? 'checked' : ''}> <span>${esc(def.label || def.name)}</span></label>${def.help ? `<div class="help">${esc(def.help)}</div>` : ''}</div>`;
-  }
-  if (def.type === 'select') {
-    const options = (def.options || []).map((o) => typeof o === 'string' ? { value: o, label: o } : o);
-    return `<div class="field ${def.name === 'destFolder' ? 'full' : ''}"><label>${esc(def.label || def.name)}${def.required ? '<span class="req">*</span>' : ''}</label><select ${data}>
-      ${options.map((o) => `<option value="${attr(o.value)}" ${String(val) === String(o.value) ? 'selected' : ''}>${esc(o.label || o.value)}</option>`).join('')}
-    </select>${def.help ? `<div class="help">${esc(def.help)}</div>` : ''}</div>`;
-  }
-  if (def.type === 'textarea') {
-    return `<div class="field full"><label>${esc(def.label || def.name)}${def.required ? '<span class="req">*</span>' : ''}</label><textarea ${data} rows="3">${esc(val ?? '')}</textarea>${def.help ? `<div class="help">${esc(def.help)}</div>` : ''}</div>`;
-  }
-  const type = def.type === 'number' ? 'number' : 'text';
-  return `<div class="field ${String(def.name).toLowerCase().includes('folder') || String(def.name).toLowerCase().includes('path') ? 'full' : ''}"><label>${esc(def.label || def.name)}${def.required ? '<span class="req">*</span>' : ''}</label><input type="${type}" ${data} value="${attr(val ?? '')}">${def.help ? `<div class="help">${esc(def.help)}</div>` : ''}</div>`;
-}
-let flowPreviewTimer = null;
-function scheduleFlowPreview() {
-  clearTimeout(flowPreviewTimer);
-  flowPreviewTimer = setTimeout(refreshFlowPreview, 260);
-}
-async function refreshFlowPreview() {
-  if (!state.editingFlow) return;
-  const problemsEl = document.getElementById('feProblems');
-  const errBox = document.getElementById('fePreviewErrors');
-  if (!problemsEl && !errBox) return;
-  const seq = ++state.flowPreviewSeq;
-  try {
-    const res = await api('/api/flows/preview', { method: 'POST', body: { definition: state.editingFlow.def } });
-    if (seq !== state.flowPreviewSeq) return;
-    const problems = res.problems || [];
-    if (problemsEl) { problemsEl.textContent = problems.join('; '); problemsEl.style.color = problems.length ? 'var(--red)' : 'var(--green)'; }
-    if (errBox) {
-      errBox.innerHTML = res.valid
-        ? `<div class="hint-box" style="margin-bottom:0"><strong>Valid flow.</strong> ${esc(res.flow?.name || state.editingFlow.def.name)} — ${res.flow?.steps?.length || 0} steps. ${esc(res.flow?.description || '')}</div>`
-        : `<div class="hint-box warn" style="margin-bottom:0"><strong>Flow is not valid yet:</strong> ${esc(problems.join('; '))}</div>`;
-    }
-  } catch (e) {
-    if (seq !== state.flowPreviewSeq) return;
-    if (errBox) errBox.innerHTML = `<div class="hint-box warn" style="margin-bottom:0">${esc(e.message)}</div>`;
-  }
 }
 
 // ---------- Settings ----------

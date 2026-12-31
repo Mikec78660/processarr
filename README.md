@@ -14,7 +14,7 @@ Repository: <https://github.com/Mikec78660/processarr>
 - **Arr profile feedback.** ProcessArr reads Arr quality profiles and existing media:
   - Profile **downgrade** (e.g. a Radarr movie currently 4K whose profile is now 1080p, or a Lidarr FLAC track whose profile is now 320 kbps MP3) queues a conversion job carrying the target metadata.
   - Profile **upgrade** (e.g. 1080p → 4K) does **not** transcode; ProcessArr asks Arr to run its own upgrade search, leaving upgrade rules in Arr.
-- **Simple inline plugins.** Start, Copy File To Folder and End ship built in. You create local plugins by pasting JavaScript directly in the flow editor and see the live inputs/outputs/settings preview plus a flow-canvas node shape (rectangle with input/output connection points) before saving. Plugins and flows export/import as versioned JSON (single or bulk), with rename ` (1)` or overwrite collision handling. Only these three basic plugins exist in this milestone; dedup and MCP come later.
+- **Inline plugins + Tdarr plugin library.** Plugins are JavaScript modules authored directly in the flow editor, with a live inputs/outputs/settings preview plus a flow-canvas node shape (rectangle with input/output connection points) before saving. The built-in catalog includes Start/Copy/End plus a Tdarr-derived library grouped into Flow, File, Utility, FFmpeg, Audio, Video, Subtitles and Metadata categories. Plugins and flows export/import as versioned JSON (single or bulk), with rename ` (1)` or overwrite collision handling. Dedup and MCP come later.
 - **Docker-first, LXC-friendly, Debian-installable.** Multi-target `Dockerfile` (`server` and `node`), `docker-compose.yml`, systemd units and a `.deb` build script for both server and node. The node image installs the same Jellyfin ffmpeg build Tdarr uses.
 
 > **Milestone note:** this is the basic system. Profile feedback detects changes and queues conversion jobs with explicit targets (`resolution`, or `format`/`bitrateKbps`), but the ffmpeg transcode/crop/VMAF plugins that rewrite the media are the next milestone. Today the seeded flow copies the source file into the import folder.
@@ -72,8 +72,8 @@ See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for Docker, Proxmox LXC (nesting, b
 | Dashboard | Actual last-24-hours job outcomes (success/failed/skipped), actual space saved, active queue, nodes online, libraries, recent jobs, nodes, Arr profile feedback events. |
 | Libraries | Library list, source/import folders, flow and Arr app per library. |
 | Queue | All jobs with status, progress, node, logs, saved bytes, duration; click **Logs** for full details. |
-| Flows | Flow list with canvas thumbnails + visual Tdarr-style canvas editor. Drag nodes to lay out the flow, add/edit/reorder steps, paste local plugin code inline, export/import single or multiple flows as JSON, and see live validation plus plugin previews. |
-| Plugins | Built-in and local plugin list with the same plugin preview. Export/import plugins as JSON (single or bulk); plugin modals show the plugin as a flow-canvas rectangle node with input and output connection points. |
+| Flows | Flow list with canvas thumbnails; **Edit in new window** opens a standalone full-window editor with zoom/pan, a draggable category-grouped plugin library, interactive port-to-port connections (split outputs and multi-input joins), inline local plugin editing, JSON export/import and live validation. |
+| Plugins | Built-in and local plugin list grouped by category (Flow, File, Utility, FFmpeg, Audio, Video, Subtitles, Metadata). Export/import plugins as JSON (single or bulk); plugin modals show the plugin as a flow-canvas rectangle node with input and output connection points. |
 | Settings → Library | Create/edit libraries: name, media type, source folder, Arr library root, import folder, flow, Arr app, profile sync, enabled. |
 | Settings → Media Management | Library → flow mapping and profile sync toggles inline, plus **Run profile sync now**. |
 | Settings → Apps | Sonarr/Radarr/Lidarr connections: **Test**, **Set up & Provision** (onboarding + blackhole + Remote Path Mapping + library), Edit, Delete. Adding a new app runs setup automatically. |
@@ -87,7 +87,7 @@ See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for Docker, Proxmox LXC (nesting, b
 
 ## How flows work
 
-A flow is a linear chain that must begin with a **Start** plugin and end with an **End** plugin. Each step's inputs are resolved from the plugin's declared defaults plus the step settings. A plugin returns `{ output: 1 }` to continue or `{ output: 2, message }` to cleanly skip the rest.
+A flow is a graph of plugin steps connected by edges. A step's inputs are resolved from the plugin's declared defaults plus the step settings. Each step returns `{ output: N }`; that output routes along every connection leaving output N. Outputs can fan out to multiple steps, and a step with multiple incoming connections runs once after all of them fire. A graph edge is `{ id, from: { stepId, output }, to: { stepId } }`; flows without `connections` are upgraded to a linear Start→…→End chain automatically.
 
 ```js
 return {
@@ -134,7 +134,7 @@ The built-in **Copy File To Folder** plugin accepts a `destFolder`; `{{library.i
 ## Testing
 
 ```bash
-npm test        # 21 tests: plugin compiler/flow runner, server API + flow/plugin import-export, Arr provisioning/reconciler, e2e server→node copy
+npm test        # 22 tests: plugin compiler/flow runner (branching + joins), server API + flow/plugin import-export, Arr provisioning/reconciler, e2e server→node copy
 npm run check   # syntax checks for all JS sources and WebUI scripts
 ```
 

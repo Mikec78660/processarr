@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ProcessArr Flow Editor</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/editor.css">
+</head>
+<body class="editor-window">
+  <header class="ed-topbar">
+    <div class="ed-brand">
+      <span class="logo">PA</span>
+      <div>
+        <div class="ed-brand-title">Flow editor</div>
+        <div class="ed-brand-sub">ProcessArr</div>
+      </div>
+    </div>
+    <div class="ed-name-fields">
+      <div class="ed-field-inline grow">
+        <label>Flow name</label>
+        <input type="text" id="edName" placeholder="Unnamed Flow">
+      </div>
+      <div class="ed-field-inline desc">
+        <label>Description</label>
+        <input type="text" id="edDesc" placeholder="What this flow does">
+      </div>
+    </div>
+    <div class="ed-top-actions">
+      <span id="edValidationPill" class="pill">checking…</span>
+      <button class="btn small" id="edExportBtn">Export JSON</button>
+      <button class="btn small primary" id="edSaveBtn">Save Flow</button>
+    </div>
+  </header>
+
+  <div class="ed-layout">
+    <aside class="ed-palette-panel">
+      <div class="ed-panel-head">
+        <div>
+          <div class="ed-panel-title">Plugin library</div>
+          <div class="ed-panel-sub">Tdarr-style categories · drag onto canvas</div>
+        </div>
+        <button class="btn small ghost" id="edPaletteRefresh" title="Reload plugins from the server">↻</button>
+      </div>
+      <div class="ed-palette-search">
+        <input type="text" id="edPaletteSearch" placeholder="Filter plugins…" autocomplete="off">
+      </div>
+      <div id="edPalette" class="ed-palette-scroll"></div>
+    </aside>
+
+    <main class="ed-canvas-col">
+      <div class="ed-canvas-toolbar">
+        <div class="ed-tool-group">
+          <button class="btn small" id="edZoomOut" title="Zoom out">−</button>
+          <span id="edZoomLabel" class="ed-zoom-label">100%</span>
+          <button class="btn small" id="edZoomIn" title="Zoom in">+</button>
+          <button class="btn small" id="edZoomFit" title="Fit the flow in the window">Fit</button>
+        </div>
+        <div id="edCanvasHint" class="ed-canvas-hint">Drag nodes to move · drag output port → input port to connect · wheel to zoom</div>
+      </div>
+      <div id="edViewport" class="ed-viewport">
+        <div id="edStage" class="ed-stage">
+          <svg id="edLinks" class="ed-links" aria-hidden="true"></svg>
+          <div id="edNodes"></div>
+        </div>
+      </div>
+      <div id="edProblems" class="ed-problems">Loading flow…</div>
+    </main>
+
+    <aside id="edInspector" class="ed-inspector"></aside>
+  </div>
+
+  <div id="edToast" class="toast"></div>
+  <script src="/editor.js" defer></script>
+</body>
+</html>

@@ -50,6 +50,7 @@ export function exportPluginPayload(plugin) {
     plugin: {
       name: plugin.name,
       description: plugin.description || '',
+      category: plugin.category || 'Utility',
       kind: plugin.kind || 'step',
       slug: plugin.slug || '',
       code: plugin.code || ''
@@ -81,7 +82,8 @@ export function exportFlowPayload(store, flow) {
       name: flow.name || def.name || 'Unnamed Flow',
       description: def.description || flow.description || '',
       steps,
-      layout: def.layout || {}
+      layout: def.layout || {},
+      connections: def.connections || []
     }
   };
 }
