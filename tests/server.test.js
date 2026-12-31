@@ -43,8 +43,8 @@ test('server boots with the built-in plugin library, two flows, and zero nodes',
     assert.equal(basic.definition.connections.length, 2);
     const strip = flows.json.flows.find((f) => f.id === 'flow_language_strip');
     assert.equal(strip.valid, true);
-    assert.equal(strip.definition.steps.length, 19);
-    assert.equal(strip.definition.connections.length, 23);
+    assert.equal(strip.definition.steps.length, 24);
+    assert.equal(strip.definition.connections.length, 39);
     const nodes = await req(url, '/api/nodes');
     assert.equal(nodes.json.nodes.length, 0);
     const dash = await req(url, '/api/dashboard');
