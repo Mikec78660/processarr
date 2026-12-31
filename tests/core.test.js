@@ -58,6 +58,20 @@ test('Tdarr catalog and language-strip flow template are complete and valid', ()
   assert.equal(subs.inputs.codecType, 'subtitle');
   assert.equal(subs.inputs.includeNative, true);
   assert.equal(subs.inputs.removeCommentary, true);
+  const healthIn = def.steps.find((s) => s.id === 'step-health-in');
+  assert.equal(healthIn.pluginId, 'builtin-tdarr-run-health-check');
+  assert.equal(healthIn.inputs.type, 'quick');
+  const healthWork = def.steps.find((s) => s.id === 'step-health-work');
+  assert.equal(healthWork.pluginId, 'builtin-tdarr-run-health-check');
+  assert.equal(healthWork.inputs.type, 'full');
+  const edges = def.connections.map((c) => `${c.from.stepId}:${c.from.output}->${c.to.stepId}`);
+  assert.ok(edges.includes('step-skip:1->step-health-in'));
+  assert.ok(edges.includes('step-health-in:1->step-resolve'));
+  assert.ok(edges.includes('step-replace:1->step-health-work'));
+  assert.ok(edges.includes('step-replace:2->step-health-work'));
+  assert.ok(edges.includes('step-health-work:1->step-copy'));
+  assert.equal(def.steps.length, 19);
+  assert.equal(def.connections.length, 23);
 });
 
 test('compilePlugin rejects bad syntax and missing run()', () => {

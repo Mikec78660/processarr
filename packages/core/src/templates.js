@@ -14,6 +14,7 @@ export function languageStripFlowDefinition() {
   const steps = [
     step('step-input', 'builtin-tdarr-input-file', { fileAccessChecks: false, pauseNodeIfAccessChecksFail: false }),
     step('step-skip', 'builtin-tdarr-processed-check', { checkType: 'filePath' }),
+    step('step-health-in', 'builtin-tdarr-run-health-check', { type: 'quick', gpuAcceleration: 'auto' }),
     step('step-resolve', 'builtin-pa-arr-media-identity', {}),
     step('step-check-lang', 'builtin-tdarr-check-flow-variable', { variable: 'origLang', condition: '==', value: 'eng' }),
     step('step-cmd-start-en', 'builtin-tdarr-ffmpeg-command-start', {}),
@@ -29,6 +30,7 @@ export function languageStripFlowDefinition() {
     step('step-remove-subs-other', 'builtin-pa-keep-streams-by-language', subtitleKeep),
     step('step-execute', 'builtin-tdarr-ffmpeg-command-execute', {}),
     step('step-replace', 'builtin-tdarr-replace-original-file', {}),
+    step('step-health-work', 'builtin-tdarr-run-health-check', { type: 'full', gpuAcceleration: 'auto' }),
     step('step-copy', 'builtin-tdarr-copy-to-directory', { outputDirectory: '{{library.importPath}}', keepRelativePath: false, makeWorkingFile: true }),
     step('step-rename', 'builtin-tdarr-rename-file', { fileRename: '{{{args.variables.user.matchedTitle}}}.${container}' }),
     step('step-set-working', 'builtin-tdarr-set-working-file', { source: 'originalFile', customPath: '' }),
@@ -40,8 +42,9 @@ export function languageStripFlowDefinition() {
   let n = 0;
   const edge = (fromStep, output, toStep) => connections.push({ id: `conn-lang-${++n}`, from: { stepId: fromStep, output }, to: { stepId: toStep } });
   edge('step-input', 1, 'step-skip');
-  edge('step-skip', 1, 'step-resolve');
+  edge('step-skip', 1, 'step-health-in');
   edge('step-skip', 2, 'step-end');
+  edge('step-health-in', 1, 'step-resolve');
   edge('step-resolve', 1, 'step-check-lang');
   edge('step-resolve', 2, 'step-fail');
   edge('step-check-lang', 1, 'step-cmd-start-en');
@@ -52,8 +55,9 @@ export function languageStripFlowDefinition() {
   edge('step-cmd-start-other', 1, 'step-remove-subs-other');
   edge('step-remove-subs-other', 1, 'step-execute');
   edge('step-execute', 1, 'step-replace');
-  edge('step-replace', 1, 'step-copy');
-  edge('step-replace', 2, 'step-copy');
+  edge('step-replace', 1, 'step-health-work');
+  edge('step-replace', 2, 'step-health-work');
+  edge('step-health-work', 1, 'step-copy');
   edge('step-copy', 1, 'step-rename');
   edge('step-rename', 1, 'step-set-working');
   edge('step-set-working', 1, 'step-notify');
@@ -63,25 +67,27 @@ export function languageStripFlowDefinition() {
   const layout = {
     'step-input': { x: 40, y: 80 },
     'step-skip': { x: 280, y: 80 },
-    'step-resolve': { x: 520, y: 80 },
-    'step-check-lang': { x: 760, y: 80 },
-    'step-cmd-start-en': { x: 1010, y: 20 },
-    'step-remove-audio': { x: 1250, y: 20 },
-    'step-remove-subs-en': { x: 1490, y: 20 },
-    'step-cmd-start-other': { x: 1010, y: 220 },
-    'step-remove-subs-other': { x: 1250, y: 220 },
-    'step-execute': { x: 1760, y: 120 },
-    'step-replace': { x: 2000, y: 120 },
-    'step-copy': { x: 2240, y: 120 },
-    'step-rename': { x: 2480, y: 120 },
-    'step-set-working': { x: 2720, y: 120 },
-    'step-notify': { x: 2960, y: 120 },
-    'step-end': { x: 3200, y: 120 },
-    'step-fail': { x: 1010, y: 380 }
+    'step-health-in': { x: 520, y: 80 },
+    'step-resolve': { x: 760, y: 80 },
+    'step-check-lang': { x: 1000, y: 80 },
+    'step-cmd-start-en': { x: 1250, y: 20 },
+    'step-remove-audio': { x: 1490, y: 20 },
+    'step-remove-subs-en': { x: 1730, y: 20 },
+    'step-cmd-start-other': { x: 1250, y: 220 },
+    'step-remove-subs-other': { x: 1490, y: 220 },
+    'step-execute': { x: 2000, y: 120 },
+    'step-replace': { x: 2240, y: 120 },
+    'step-health-work': { x: 2480, y: 120 },
+    'step-copy': { x: 2720, y: 120 },
+    'step-rename': { x: 2960, y: 120 },
+    'step-set-working': { x: 3200, y: 120 },
+    'step-notify': { x: 3440, y: 120 },
+    'step-end': { x: 3680, y: 120 },
+    'step-fail': { x: 1250, y: 380 }
   };
   return {
     name: 'Strip non-native and non-English audio/subtitles (Tdarr flow)',
-    description: 'Tdarr Flow equivalent built from standard reusable plugins: resolve the Arr original language. Native English titles lose non-English audio and subtitles; non-English titles keep their audio and lose subtitles that are neither English nor the native language. Commentary subtitles are removed.',
+    description: 'Tdarr Flow equivalent built from standard reusable plugins: run an incoming quick health check, resolve the Arr original language, strip non-English/non-native audio and subtitles, then run a full health check on the working file before copying it to the output folder. Native English titles lose non-English audio and subtitles; non-English titles keep their audio and lose subtitles that are neither English nor the native language. Commentary subtitles are removed.',
     steps,
     layout,
     connections

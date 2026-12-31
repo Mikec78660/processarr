@@ -18,6 +18,7 @@ const edState = {
   plugins: [],
   selectedStepId: null,
   selectedConnectionId: null,
+  previewPluginId: null,
   pendingConnect: null,
   tempCursor: null,
   zoom: 1,
@@ -284,21 +285,9 @@ function portCenter(portEl) {
 
 // ---------- Palette ----------
 function paletteItemHtml(plugin) {
-  const outputs = plugin.outputs?.length ? plugin.outputs : [{ number: 1, label: 'Continue' }];
-  const inputs = plugin.inputs || [];
-  const cat = plugin.category || 'Utility';
-  const color = CATEGORY_COLORS[cat] || '#3b9ddb';
-  return `<div class="palette-item" draggable="true" data-palette-plugin="${attr(plugin.id)}" title="Drag onto the canvas (or double-click)">
-    <div class="palette-item-top">
-      <span class="palette-name">${esc(plugin.name)}</span>
-      <span class="palette-kind ${plugin.builtin ? '' : 'local'}">${plugin.builtin ? esc(plugin.kind) : 'local'}</span>
-    </div>
-    <div class="palette-desc">${esc(plugin.description || 'No description')}</div>
-    <div class="palette-ports">
-      <span class="palette-port-dot in" title="Input connection point">IN</span>
-      ${outputs.map((o) => `<span class="palette-port-dot out-${esc(o.number)}" title="Output ${esc(o.number)}: ${esc(o.label || '')}" style="border-color:${OUTPUT_COLORS[o.number] || '#b6c5da'}">${esc(o.number)}</span>`).join('')}
-      <span class="palette-port-label">${inputs.length} setting${inputs.length === 1 ? '' : 's'}</span>
-    </div>
+  const description = plugin.description || plugin.category || '';
+  return `<div class="palette-item ${edState.previewPluginId === plugin.id ? 'previewing' : ''}" draggable="true" data-palette-plugin="${attr(plugin.id)}" title="${attr(description)}">
+    <span class="palette-name">${esc(plugin.name)}</span>
   </div>`;
 }
 
@@ -344,6 +333,7 @@ function renderPaletteItems() {
       item.classList.add('dragging');
     });
     item.addEventListener('dragend', () => item.classList.remove('dragging'));
+    item.addEventListener('click', () => selectPreviewPlugin(item.dataset.palettePlugin));
     item.addEventListener('dblclick', () => {
       const pluginId = item.dataset.palettePlugin;
       const rect = stageEl.getBoundingClientRect();
@@ -448,6 +438,7 @@ function renderLinks() {
       e.stopPropagation();
       edState.selectedStepId = null;
       edState.selectedConnectionId = hit.dataset.linkId;
+      edState.previewPluginId = null;
       edState.pendingConnect = null;
       edState.tempCursor = null;
       refreshPendingHighlight();
@@ -466,10 +457,26 @@ function applySelectionClasses() {
   linksEl.querySelectorAll('.link-group').forEach((g) => {
     g.classList.toggle('selected', g.dataset.linkId === edState.selectedConnectionId);
   });
+  paletteEl.querySelectorAll('.palette-item').forEach((item) => {
+    item.classList.toggle('previewing', item.dataset.palettePlugin === edState.previewPluginId);
+  });
+}
+function selectPreviewPlugin(pluginId) {
+  edState.previewPluginId = pluginId;
+  edState.selectedStepId = null;
+  edState.selectedConnectionId = null;
+  edState.pendingConnect = null;
+  edState.tempCursor = null;
+  refreshPendingHighlight();
+  applySelectionClasses();
+  renderInspector();
+  updateTempPathOnly();
+  updateHint();
 }
 function selectStep(stepId) {
   edState.selectedStepId = stepId;
   edState.selectedConnectionId = null;
+  edState.previewPluginId = null;
   edState.pendingConnect = null;
   edState.tempCursor = null;
   refreshPendingHighlight();
@@ -481,6 +488,7 @@ function selectStep(stepId) {
 function selectConnection(connId) {
   edState.selectedStepId = null;
   edState.selectedConnectionId = connId;
+  edState.previewPluginId = null;
   edState.pendingConnect = null;
   edState.tempCursor = null;
   refreshPendingHighlight();
@@ -492,6 +500,7 @@ function selectConnection(connId) {
 function clearSelection() {
   edState.selectedStepId = null;
   edState.selectedConnectionId = null;
+  edState.previewPluginId = null;
   applySelectionClasses();
   renderInspector();
 }
@@ -592,6 +601,7 @@ function addStepAt(pluginId, worldX, worldY) {
   edState.def.layout[step.id] = { x: Math.round(Math.max(10, worldX)), y: Math.round(Math.max(10, worldY)) };
   edState.selectedStepId = step.id;
   edState.selectedConnectionId = null;
+  edState.previewPluginId = null;
   edState.pendingConnect = null;
   edState.tempCursor = null;
   renderCanvas();
@@ -609,6 +619,7 @@ function removeStep(stepId) {
   edState.def.connections = edState.def.connections.filter((c) => c.from.stepId !== stepId && c.to.stepId !== stepId);
   edState.selectedStepId = null;
   edState.selectedConnectionId = null;
+  edState.previewPluginId = null;
   edState.pendingConnect = null;
   edState.tempCursor = null;
   renderCanvas();
@@ -843,7 +854,32 @@ function renderInspector() {
     if (idx >= 0) { renderStepInspector(def.steps[idx], idx); return; }
     edState.selectedStepId = null;
   }
+  if (edState.previewPluginId) {
+    const plugin = pluginById(edState.previewPluginId);
+    if (plugin) { renderPluginInspector(plugin); return; }
+    edState.previewPluginId = null;
+  }
   renderCanvasInspector();
+}
+
+function renderPluginInspector(plugin) {
+  const inputs = plugin.inputs || [];
+  const outputs = plugin.outputs?.length ? plugin.outputs : [{ number: 1, label: 'Continue' }];
+  inspectorEl.innerHTML = `<div class="inspector-section">
+      <div><h3>Plugin</h3><div class="inspector-sub">${esc(plugin.name)}</div></div>
+    </div>
+    <div class="hint-box"><strong>${esc(plugin.name)}</strong> · ${esc(plugin.category || 'Utility')}<br>${esc(plugin.description || 'No description')}</div>
+    <div class="inspector-section">
+      <h3>Settings (${inputs.length})</h3>
+      ${inputs.length ? `<div class="conn-list">${inputs.map((i) => `<div class="conn-row"><span class="conn-label"><strong>${esc(i.label || i.name)}</strong><br><span class="muted small">default: ${esc(String(i.default ?? ''))}</span><br><span class="muted small">${esc(i.help || '')}</span></span></div>`).join('')}</div>` : '<div class="muted small">This plugin has no inputs.</div>'}
+    </div>
+    <div class="inspector-section">
+      <h3>Outputs</h3>
+      <div class="conn-list">${outputs.map((o) => `<div class="conn-row"><span class="conn-label">${esc(outputLabel(plugin, o.number))}</span><span class="out-pill out-${esc(o.number)}">out ${esc(o.number)}</span></div>`).join('')}</div>
+    </div>
+    <div class="inspector-section">
+      <div class="hint-box">Drag this plugin from the left list onto the canvas, or double-click it to add a node.</div>
+    </div>`;
 }
 
 function renderCanvasInspector() {
@@ -856,7 +892,8 @@ function renderCanvasInspector() {
     <div class="inspector-section">
       <div class="hint-box">Click a node or a connection line to edit it. Drag from an output port to an input port to connect — one output can fan out to several nodes, and one node can receive connections from several plugins.</div>
       <ul class="small-list">
-        <li>Drag a plugin from the left library onto the canvas to add a node.</li>
+        <li>Click a plugin in the left list to preview its description, settings and outputs here.</li>
+        <li>Drag a plugin from the left library onto the canvas to add a node, or double-click it.</li>
         <li>Drag a node header to move it around the canvas.</li>
         <li>Drag output port → input port to add a connection.</li>
         <li>Or click an output port, then click an input port (Esc cancels).</li>

@@ -32,13 +32,14 @@ body.editor-window main.ed-canvas-col { margin-left: 0; max-width: none; padding
 .palette-cat-head:hover { background: #1c2637; color: #fff; }
 .palette-cat-head .cat-count { color: var(--muted); font-weight: 600; font-size: 10px; }
 .palette-cat.collapsed .palette-items { display: none; }
-.palette-items { padding: 5px 6px 6px; display: flex; flex-direction: column; gap: 5px; }
-.palette-item { background: linear-gradient(180deg, #1b2637, #16202f); border: 1px solid #33475f; border-left: 4px solid var(--cat-color, #3b9ddb); border-radius: 6px; padding: 7px 8px 6px; cursor: grab; user-select: none; transition: border-color .12s, transform .12s, background .12s; }
+.palette-items { padding: 4px 6px 5px; display: flex; flex-direction: column; gap: 3px; }
+.palette-item { display: flex; align-items: center; background: linear-gradient(180deg, #1b2637, #16202f); border: 1px solid #33475f; border-left: 4px solid var(--cat-color, #3b9ddb); border-radius: 5px; padding: 4px 8px; cursor: grab; user-select: none; transition: border-color .12s, transform .12s, background .12s; }
 .palette-item:hover { border-color: var(--accent); background: linear-gradient(180deg, #1f2d41, #19263a); }
+.palette-item.previewing { border-color: var(--accent); background: #1f3350; box-shadow: 0 0 0 1px rgba(59, 157, 219, .3); }
 .palette-item:active { cursor: grabbing; }
 .palette-item.dragging { opacity: .45; transform: scale(.98); }
 .palette-item-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-.palette-name { font-size: 12px; font-weight: 700; color: #eef4fc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.palette-name { display: block; width: 100%; font-size: 12px; font-weight: 700; color: #eef4fc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .palette-kind { flex: 0 0 auto; font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: .3px; color: #b9d6f2; background: #172d49; border: 1px solid #2c568a; border-radius: 999px; padding: 1px 5px; }
 .palette-kind.local { color: #b6f0d2; background: #153528; border-color: #266544; }
 .palette-desc { font-size: 10.5px; color: #93a1b5; margin-top: 3px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

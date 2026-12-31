@@ -2,6 +2,12 @@
 // The catalog wrappers in tdarr-plugins.js call ctx.tdarrPlugin(key, inputs);
 // this module implements the behavior with ProcessArr's ffmpeg/ffprobe and filesystem helpers.
 import { spawnSync } from 'node:child_process';
+
+// Normalize the locale for every child CLI. Containers often inject a LANG such as
+// en_US.UTF-8 without generating that locale; libstdc++ (mkvmerge) then aborts with
+// "locale::facet::_S_create_c_locale name not valid" before doing any work.
+process.env.LC_ALL = 'C';
+
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';

@@ -153,13 +153,18 @@ export class Store {
       this.db.prepare(`INSERT INTO flows (id, name, description, definition, builtin, revision, created_at, updated_at)
         VALUES (?, ?, ?, ?, 0, 1, ?, ?)`).run('flow_language_strip', langDefinition.name, langDefinition.description, JSON.stringify(langDefinition), now, now);
     } else {
-      // One-time migration: replace the first shipped template that used inline Custom JS Function
-      // steps with the reusable-plugin version, leaving any later user-edited flow untouched.
+      // One-time migrations: first replace the original template that used inline Custom JS Function
+      // steps, then upgrade the reusable-plugin version to the version that adds incoming/working
+      // health checks. Later user-edited flows are left untouched.
       const old = existingLang.definition || {};
       const steps = old.steps || [];
       const legacyIds = ['step-resolve', 'step-remove-audio', 'step-remove-subs-en', 'step-remove-subs-other'];
       const isLegacyTemplate = steps.length === 17 && legacyIds.every((id) => steps.some((s) => s.id === id && s.pluginId === 'builtin-tdarr-custom-function'));
-      if (isLegacyTemplate) {
+      const isPluginOnlyTemplate = steps.length === 17
+        && steps.some((s) => s.id === 'step-resolve' && s.pluginId === 'builtin-pa-arr-media-identity')
+        && steps.some((s) => s.id === 'step-remove-audio' && s.pluginId === 'builtin-pa-keep-streams-by-language')
+        && !steps.some((s) => s.id === 'step-health-in');
+      if (isLegacyTemplate || isPluginOnlyTemplate) {
         this.db.prepare('UPDATE flows SET name=?, description=?, definition=?, revision=?, updated_at=? WHERE id=?').run(
           langDefinition.name, langDefinition.description, JSON.stringify(langDefinition), Number(existingLang.revision || 1) + 1, now, 'flow_language_strip');
         this.bumpRevision();
