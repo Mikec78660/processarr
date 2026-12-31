@@ -14,6 +14,7 @@ import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { lidarrTargetFromProfile, decideMusicProfileFit, audioEncoderSpec, audioEncoderArgs, normalizeAudioFormat } from './lidarr-quality.js';
 
 const nodeRequire = createRequire(import.meta.url);
 let tempCounter = 0;
@@ -724,10 +725,35 @@ const HANDLERS = {
   'tools/notifyRadarrOrSonarr': async (ctx, inputs) => {
     const cfg = arrConfig(ctx, inputs);
     if (!cfg.host || !cfg.key) { ctx.log('Arr host/API key not configured'); return { output: 2 }; }
-    const mt = arrMediaType(ctx, cfg.type, inputs.arr);
     const originalName = String(path.basename(ctx.filePath || ctx.workingFile || ''));
     const currentName = String(path.basename(ctx.workingFile || ctx.variables.stagedPath || ctx.filePath || ''));
     if (!originalName) { ctx.log('No file name available to notify Arr'); return { output: 2 }; }
+    const isLidarr = cfg.type === 'lidarr' || ctx.library?.media_type === 'music';
+    if (isLidarr) {
+      const parseArtistId = async (name) => {
+        const j = await arrFetch(cfg, '/api/v1/parse?title=' + encodeURIComponent(name));
+        return Number(j?.artist?.id ?? -1);
+      };
+      const relativeTitle = (p) => {
+        const base = path.basename(p || '');
+        if (!ctx.librarySourcePath || !p) return base;
+        const rel = path.relative(ctx.librarySourcePath, p);
+        return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : base;
+      };
+      try {
+        let artistId = Number(getVar(ctx, 'lidarrArtistId'));
+        if (!Number.isFinite(artistId) || artistId <= 0) artistId = await parseArtistId(ctx.filePath ? relativeTitle(ctx.filePath) : originalName);
+        if (artistId < 0 && currentName && currentName !== originalName) artistId = await parseArtistId(currentName);
+        if (artistId < 0) { ctx.log('Lidarr does not know "' + originalName + '"'); return { output: 2 }; }
+        await arrFetch(cfg, '/api/v1/command', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: 'RefreshArtist', artistId })
+        });
+        ctx.log('Refreshed artist ' + artistId + ' in Lidarr');
+        return { output: 1 };
+      } catch (e) { ctx.log('Lidarr notify failed: ' + e.message); return { output: 2 }; }
+    }
+    const mt = arrMediaType(ctx, cfg.type, inputs.arr);
     const parseName = async (name) => {
       const j = await arrFetch(cfg, '/api/v3/parse?title=' + encodeURIComponent(name));
       return mt === 'movie' ? Number(j?.movie?.movieFile?.movieId ?? -1) : Number(j?.series?.id ?? -1);
@@ -1357,6 +1383,111 @@ const HANDLERS = {
       return { output: 2 };
     }
     ctx.log(`Resolved ${found.mediaType} ${found.obj.id} (${found.obj.title || ''}) language=${found.langName || 'unknown'} (${found.langCode || 'unknown'})`);
+    return { output: 1 };
+  },
+  'processarr/lidarrQualityProfileCheck': async (ctx) => {
+    const cfg = arrConfig(ctx, {});
+    const fail = (msg) => { setVar(ctx, 'failMessage', msg); ctx.log(msg); return { output: 3 }; };
+    const isLidarr = cfg.type === 'lidarr' || ctx.library?.media_type === 'music';
+    if (!isLidarr) return fail('Music flow requires a Lidarr app linked to the library');
+    if (!cfg.host || !cfg.key) return fail('Lidarr host or API key is not configured for this library');
+    const filePath = String(ctx.filePath || ctx.workingFile || '');
+    if (!filePath) return fail('No source file path is available for Lidarr parse');
+    const originalName = path.basename(filePath);
+    // Lidarr resolves artist from an "Artist - Album (Year)/track.flac" relative path, not the bare track name.
+    let parseRelative = originalName;
+    if (ctx.librarySourcePath) {
+      const rel = path.relative(ctx.librarySourcePath, filePath);
+      if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) parseRelative = rel;
+    }
+    let artist = null; let parseError = '';
+    for (const candidate of [...new Set([parseRelative, originalName])]) {
+      try {
+        const parsed = await arrFetch(cfg, '/api/v1/parse?title=' + encodeURIComponent(candidate));
+        artist = parsed?.artist || null;
+        if (artist && artist.id !== undefined && artist.id !== null) break;
+      } catch (e) { parseError = e.message; }
+    }
+    if (!artist || artist.id === undefined || artist.id === null) {
+      return fail('Lidarr could not identify the artist for ' + parseRelative + (parseError ? ' (' + parseError + ')' : ''));
+    }
+    const profileId = Number(artist.qualityProfileId);
+    if (!Number.isFinite(profileId)) return fail('Lidarr artist ' + (artist.artistName || artist.id) + ' has no quality profile id');
+    let profiles;
+    try { profiles = await arrFetch(cfg, '/api/v1/qualityprofile'); }
+    catch (e) { return fail('Lidarr quality profile request failed: ' + e.message); }
+    const profile = (profiles || []).find((p) => Number(p.id) === profileId);
+    if (!profile) return fail('Lidarr quality profile ' + profileId + ' assigned to ' + (artist.artistName || artist.id) + ' was not found');
+    const target = lidarrTargetFromProfile(profile);
+
+    let data;
+    try { data = probe(ctx, filePath); }
+    catch (e) { return fail('Could not probe audio for ' + originalName + ': ' + e.message); }
+    const audio = streamsOf(data, 'audio')[0];
+    if (!audio) return fail('No audio stream found in ' + originalName);
+    const format = normalizeAudioFormat(audio.codec_name || '');
+    if (!format) return fail('Could not determine audio codec for ' + originalName);
+    let bitrateKbps = streamBitrateKbps(audio);
+    const fmtRate = Number(data?.format?.bit_rate);
+    if (!bitrateKbps && Number.isFinite(fmtRate) && fmtRate > 0) bitrateKbps = fmtRate / 1000;
+    const current = {
+      format,
+      bitrateKbps: bitrateKbps > 0 ? Math.round(bitrateKbps) : 0,
+      quality: String(audio.codec_name || format).toUpperCase()
+    };
+    const decision = decideMusicProfileFit(current, target);
+
+    setVar(ctx, 'lidarrArtistId', artist.id);
+    setVar(ctx, 'lidarrArtistName', artist.artistName || '');
+    setVar(ctx, 'lidarrQualityProfileId', profile.id);
+    setVar(ctx, 'lidarrProfileName', profile.name || '');
+    setVar(ctx, 'lidarrCurrentFormat', format);
+    setVar(ctx, 'lidarrCurrentBitrateKbps', current.bitrateKbps);
+    setVar(ctx, 'lidarrTargetQuality', target?.quality || '');
+    setVar(ctx, 'lidarrTargetFormat', target?.format || '');
+    setVar(ctx, 'lidarrTargetBitrateKbps', target?.bitrateKbps || 0);
+    setVar(ctx, 'lidarrDecision', decision.action);
+
+    if (decision.action === 'downsample') {
+      const spec = audioEncoderSpec(target?.format || target?.codec);
+      if (!spec) return fail('Unsupported Lidarr profile target format "' + (target?.format || '') + '" for downsampling');
+      const importName = baseNoExt(filePath) + '.' + spec.container;
+      setVar(ctx, 'musicImportName', importName);
+      setVar(ctx, 'lidarrTargetContainer', spec.container);
+      setVar(ctx, 'lidarrTargetEncoder', spec.encoder);
+      ctx.log('Lidarr artist #' + artist.id + ' ' + (artist.artistName || '') + ' profile "' + (profile.name || '') + '" target ' + (target?.quality || spec.codec) + (target?.bitrateKbps ? ' (' + target.bitrateKbps + ' kbps)' : '') + '; file ' + current.quality + (current.bitrateKbps ? ' (' + current.bitrateKbps + ' kbps)' : '') + ' => DOWNSAMPLE: ' + decision.reason + '; import name ' + importName);
+      return { output: 1 };
+    }
+    if (decision.action === 'pass') {
+      setVar(ctx, 'musicImportName', originalName);
+      ctx.log('Lidarr artist #' + artist.id + ' ' + (artist.artistName || '') + ' profile "' + (profile.name || '') + '" target ' + (target?.quality || 'any') + '; file ' + current.quality + (current.bitrateKbps ? ' (' + current.bitrateKbps + ' kbps)' : '') + ' => PASS: ' + decision.reason);
+      return { output: 2 };
+    }
+    return fail('Music quality check unresolved for ' + originalName + ': ' + decision.reason);
+  },
+  'processarr/convertAudioProfileTarget': async (ctx) => {
+    const src = String(ctx.workingFile || ctx.filePath || '');
+    if (!src) throw new Error('No working file available for audio profile conversion');
+    const format = String(getVar(ctx, 'lidarrTargetFormat') || '').toLowerCase();
+    const rate = Number(getVar(ctx, 'lidarrTargetBitrateKbps') || 0) || 0;
+    const quality = String(getVar(ctx, 'lidarrTargetQuality') || '');
+    const spec = audioEncoderSpec(format);
+    if (!spec) throw new Error('No supported audio encoder for Lidarr target format "' + format + '"');
+    let data;
+    try { data = probe(ctx, src); } catch (e) { throw new Error('Could not probe source audio before conversion: ' + e.message); }
+    const cover = streamsOf(data, 'video').find((v) => v?.disposition?.attached_pic || /attached_pic/i.test(JSON.stringify(v?.disposition || {})));
+    const out = makeTempOut(ctx, src, 'audio-profile', spec.container);
+    const args = ['-y', '-hide_banner', '-loglevel', 'error', '-i', src, '-map', '0:a:0', '-map_metadata', '0'];
+    if (cover) args.push('-map', '0:v:0', '-c:v', 'copy', '-disposition:v', 'attached_pic');
+    else args.push('-vn');
+    args.push(...audioEncoderArgs(spec, rate, quality), out);
+    ctx.log('Audio profile conversion: ' + path.basename(src) + ' -> ' + path.basename(out) + ' [' + spec.encoder + (rate > 0 ? ' ' + rate + ' kbps' : '') + ']');
+    execCli(ctx, ctx.ffmpegPath || 'ffmpeg', args);
+    if (!fs.existsSync(out) || fileSizeBytes(out) <= 0) throw new Error('Audio profile conversion produced no output: ' + out);
+    ctx.workingFile = out; ctx.__tdarrProbeFile = '';
+    setVar(ctx, 'audioConvertedPath', out);
+    setVar(ctx, 'audioConvertedFormat', spec.codec);
+    ctx.log('Audio converted to ' + path.basename(out) + ' (' + fileSizeBytes(out) + ' bytes)');
     return { output: 1 };
   },
   'processarr/ffmpegKeepStreamsByLanguage': async (ctx, inputs) => {

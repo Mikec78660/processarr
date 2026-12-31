@@ -133,12 +133,58 @@ export const BUILTIN_KEEP_STREAMS_CODE = `return {
   }
 };`;
 
+export const BUILTIN_LIDARR_QUALITY_CODE = `return {
+  name: 'Lidarr Quality Profile Check',
+  description: 'Looks up the file artist in Lidarr, reads the quality profile assigned to that artist, and compares the file audio stream with the profile cutoff target. Output 1 means the audio exceeds the profile target and must be downsampled; output 2 means the profile target matches or is higher quality than the file so it passes through; output 3 means the artist, profile, or audio stream could not be resolved and the flow should fail to the error list.',
+  category: 'Audio',
+  kind: 'step',
+  inputs: [],
+  outputs: [
+    { number: 1, label: 'Downsample needed' },
+    { number: 2, label: 'Profile matches or higher (pass through)' },
+    { number: 3, label: 'Artist/profile unresolved' }
+  ],
+  async run(ctx) {
+    return await ctx.processarrPlugin('processarr/lidarrQualityProfileCheck', {});
+  }
+};`;
+
+export const BUILTIN_CONVERT_AUDIO_PROFILE_CODE = `return {
+  name: 'Convert Audio To Lidarr Profile Target',
+  description: 'Transcodes the working file audio to the Lidarr profile target format and bitrate prepared by the Lidarr Quality Profile Check plugin (for example FLAC to MP3 320 kbps). Leaves the original file in place and makes the converted temp file the working file.',
+  category: 'Audio',
+  kind: 'step',
+  inputs: [],
+  outputs: [{ number: 1, label: 'Audio converted' }],
+  async run(ctx) {
+    return await ctx.processarrPlugin('processarr/convertAudioProfileTarget', {});
+  }
+};`;
+
+export const BUILTIN_NOTIFY_LIDARR_CODE = `return {
+  name: 'Notify Lidarr (Refresh Artist)',
+  description: 'Asks Lidarr to refresh the artist that owns the original file name so the imported file is picked up. Uses the Lidarr app linked to the library.',
+  category: 'Utility',
+  kind: 'step',
+  inputs: [],
+  outputs: [
+    { number: 1, label: 'Lidarr artist refreshed' },
+    { number: 2, label: 'Lidarr did not know this file' }
+  ],
+  async run(ctx) {
+    return await ctx.processarrPlugin('tools/notifyRadarrOrSonarr', {});
+  }
+};`;
+
 export const BUILTIN_PLUGINS = [
   { id: 'builtin-start', slug: 'start', pluginName: 'start', code: BUILTIN_START_CODE },
   { id: 'builtin-copy', slug: 'copy-to-folder', pluginName: 'copyToFolder', code: BUILTIN_COPY_CODE },
   { id: 'builtin-end', slug: 'end', pluginName: 'end', code: BUILTIN_END_CODE },
   { id: 'builtin-pa-arr-media-identity', slug: 'pa-arr-media-identity', pluginName: 'arrMediaIdentity', code: BUILTIN_ARR_IDENTITY_CODE },
-  { id: 'builtin-pa-keep-streams-by-language', slug: 'pa-keep-streams-by-language', pluginName: 'keepStreamsByLanguage', code: BUILTIN_KEEP_STREAMS_CODE }
+  { id: 'builtin-pa-keep-streams-by-language', slug: 'pa-keep-streams-by-language', pluginName: 'keepStreamsByLanguage', code: BUILTIN_KEEP_STREAMS_CODE },
+  { id: 'builtin-pa-lidarr-quality-profile', slug: 'pa-lidarr-quality-profile', pluginName: 'lidarrQualityProfileCheck', code: BUILTIN_LIDARR_QUALITY_CODE },
+  { id: 'builtin-pa-convert-audio-profile', slug: 'pa-convert-audio-profile', pluginName: 'convertAudioProfileTarget', code: BUILTIN_CONVERT_AUDIO_PROFILE_CODE },
+  { id: 'builtin-pa-notify-lidarr', slug: 'pa-notify-lidarr', pluginName: 'notifyLidarr', code: BUILTIN_NOTIFY_LIDARR_CODE }
 ];
 
 const LIBRARY_PLUGIN_DEFS = TDARR_PLUGINS;

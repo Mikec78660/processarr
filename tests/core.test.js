@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { compilePlugin, getBuiltinPlugins, resolveInputs, validateFlow, runFlow, languageStripFlowDefinition } from '@processarr/core';
+import { compilePlugin, getBuiltinPlugins, resolveInputs, validateFlow, runFlow, languageStripFlowDefinition, tvFlowDefinition, moviesFlowDefinition, musicQualityFlowDefinition, lidarrTargetFromProfile, decideMusicProfileFit, audioEncoderSpec, audioEncoderArgs } from '@processarr/core';
 
 function tmpDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'processarr-core-'));
@@ -299,4 +299,63 @@ test('resolveInputs coerces types and enforces required inputs', () => {
   assert.deepEqual(resolveInputs(inputs, { dest: '/tmp/a', n: '7', flag: true }), { dest: '/tmp/a', n: 7, flag: true });
   assert.deepEqual(resolveInputs(inputs, {}), { dest: 'x', n: 3, flag: false });
   assert.throws(() => resolveInputs([{ name: 'req', type: 'text', required: true, default: '' }], {}), /requires input/);
+});
+
+test('per-library flows and Lidarr quality-profile music decisions', () => {
+  const plugins = getBuiltinPlugins();
+  const tv = tvFlowDefinition();
+  const movies = moviesFlowDefinition();
+  const music = musicQualityFlowDefinition();
+  assert.equal(validateFlow(tv, plugins).valid, true);
+  assert.equal(validateFlow(movies, plugins).valid, true);
+  const mv = validateFlow(music, plugins);
+  assert.equal(mv.valid, true, mv.problems.join('; '));
+  assert.equal(tv.steps.length, 24);
+  assert.equal(tv.connections.length, 39);
+  assert.equal(movies.steps.length, 24);
+  assert.equal(music.steps.length, 13);
+  assert.equal(music.connections.length, 16);
+  assert.ok(music.name.startsWith('Music'));
+  assert.ok(tv.name.startsWith('TV'));
+  assert.ok(movies.name.startsWith('Movies'));
+  assert.ok(!music.steps.some((s) => s.pluginId === 'builtin-tdarr-custom-function'));
+  assert.ok(music.steps.some((s) => s.id === 'step-profile' && s.pluginId === 'builtin-pa-lidarr-quality-profile'));
+  assert.ok(music.steps.some((s) => s.id === 'step-convert' && s.pluginId === 'builtin-pa-convert-audio-profile'));
+  assert.ok(music.steps.some((s) => s.id === 'step-notify' && s.pluginId === 'builtin-pa-notify-lidarr'));
+  const edges = music.connections.map((c) => `${c.from.stepId}:${c.from.output}->${c.to.stepId}`);
+  assert.ok(edges.includes('step-profile:1->step-convert'));
+  assert.ok(edges.includes('step-profile:2->step-health-pass'));
+  assert.ok(edges.includes('step-profile:3->step-fail'));
+  assert.ok(edges.includes('step-convert:1->step-health-converted'));
+  assert.ok(edges.includes('step-health-converted:1->step-move-converted'));
+  assert.ok(edges.includes('step-move-converted:1->step-rename'));
+  assert.ok(edges.includes('step-copy-pass:1->step-rename'));
+  assert.ok(edges.includes('step-notify:1->step-end'));
+
+  const profile = { id: 3, name: 'Standard', cutoff: 1004, items: [
+    { id: 1004, quality: null, items: [
+      { quality: { id: 4, name: 'MP3-320' } },
+      { quality: { id: 11, name: 'AAC-320' } },
+      { quality: { id: 2, name: 'MP3-VBR-V0' } }
+    ] },
+    { id: 1005, quality: null, items: [{ quality: { id: 6, name: 'FLAC' } }] }
+  ] };
+  const target = lidarrTargetFromProfile(profile);
+  assert.equal(target.format, 'mp3');
+  assert.equal(target.bitrateKbps, 320);
+  assert.equal(decideMusicProfileFit({ format: 'flac', bitrateKbps: 887, quality: 'FLAC' }, target).action, 'downsample');
+  assert.equal(decideMusicProfileFit({ format: 'mp3', bitrateKbps: 320, quality: 'MP3' }, target).action, 'pass');
+  assert.equal(decideMusicProfileFit({ format: 'mp3', bitrateKbps: 128, quality: 'MP3' }, target).action, 'pass');
+  assert.equal(decideMusicProfileFit({ format: 'mp3', bitrateKbps: 400, quality: 'MP3' }, target).action, 'downsample');
+  const losslessTarget = lidarrTargetFromProfile({ id: 4, name: 'Flac', cutoff: 1005, items: [{ id: 1005, quality: null, items: [{ quality: { id: 6, name: 'FLAC' } }] }] });
+  assert.equal(losslessTarget.format, 'flac');
+  assert.equal(decideMusicProfileFit({ format: 'flac', bitrateKbps: 887, quality: 'FLAC' }, losslessTarget).action, 'pass');
+  assert.equal(decideMusicProfileFit({ format: 'mp3', bitrateKbps: 320, quality: 'MP3' }, losslessTarget).action, 'pass');
+  assert.equal(lidarrTargetFromProfile({ id: 1, name: 'Any', cutoff: 0, items: [] }), null);
+  assert.equal(decideMusicProfileFit({ format: 'flac', bitrateKbps: 887, quality: 'FLAC' }, null).action, 'pass');
+  assert.equal(decideMusicProfileFit({ format: '', bitrateKbps: 0 }, target).action, 'unresolved');
+  const spec = audioEncoderSpec('mp3');
+  assert.equal(spec.encoder, 'libmp3lame');
+  assert.equal(spec.container, 'mp3');
+  assert.deepEqual(audioEncoderArgs(spec, 320, 'MP3-320'), ['-c:a', 'libmp3lame', '-b:a', '320k']);
 });

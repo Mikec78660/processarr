@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { getBuiltinPlugins, compilePlugin, pluginSummary, normalizeFlowDefinition, languageStripFlowDefinition } from '@processarr/core';
+import { getBuiltinPlugins, compilePlugin, pluginSummary, normalizeFlowDefinition, tvFlowDefinition, moviesFlowDefinition, musicQualityFlowDefinition } from '@processarr/core';
 
 const SETTING_DEFAULTS = {
   serverName: 'processarr',
@@ -125,6 +125,7 @@ export class Store {
       if (!currentBuiltinIds.has(row.id)) { this.db.prepare('DELETE FROM plugins WHERE id = ?').run(row.id); removedBuiltins += 1; }
     }
     if (removedBuiltins > 0) this.bumpRevision();
+    const flowsPreExisting = this.listFlows().length > 0;
     if (!this.getFlow('flow_basic_copy')) {
       const definition = {
         name: 'Basic copy to import folder',
@@ -147,18 +148,10 @@ export class Store {
       this.db.prepare(`INSERT INTO flows (id, name, description, definition, builtin, revision, created_at, updated_at)
         VALUES (?, ?, ?, ?, 0, 1, ?, ?)`).run('flow_basic_copy', definition.name, definition.description, JSON.stringify(definition), now, now);
     }
-    const langDefinition = languageStripFlowDefinition();
-    const existingLang = this.getFlow('flow_language_strip');
-    if (!existingLang) {
-      this.db.prepare(`INSERT INTO flows (id, name, description, definition, builtin, revision, created_at, updated_at)
-        VALUES (?, ?, ?, ?, 0, 1, ?, ?)`).run('flow_language_strip', langDefinition.name, langDefinition.description, JSON.stringify(langDefinition), now, now);
-    } else {
-      // One-time migrations: first replace the original template that used inline Custom JS Function
-      // steps, then upgrade the reusable-plugin version that adds incoming/working health checks,
-      // then upgrade the 19-step health-check version to the version that adds the H.264 bitrate-based
-      // HEVC conversion branch. Later user-edited flows are left untouched.
-      const old = existingLang.definition || {};
-      const steps = old.steps || [];
+    // Library-specific flows: TV and Movies share the language-strip/HEVC behavior today,
+    // while Music fits each file to the Lidarr artist quality profile.
+    const isShippedLanguageTemplate = (definition) => {
+      const steps = definition?.steps || [];
       const legacyIds = ['step-resolve', 'step-remove-audio', 'step-remove-subs-en', 'step-remove-subs-other'];
       const isLegacyTemplate = steps.length === 17 && legacyIds.every((id) => steps.some((s) => s.id === id && s.pluginId === 'builtin-tdarr-custom-function'));
       const isPluginOnlyTemplate = steps.length === 17
@@ -174,12 +167,57 @@ export class Store {
         && steps.some((s) => s.id === 'step-check-codec')
         && steps.some((s) => s.id === 'step-bitrate-1080' && s.pluginId === 'builtin-tdarr-check-video-bitrate')
         && steps.some((s) => s.id === 'step-bitrate-4k' && s.pluginId === 'builtin-tdarr-check-video-bitrate');
-      if (isLegacyTemplate || isPluginOnlyTemplate || isHealthCheckTemplate || isVideoBitrateHevcTemplate) {
-        this.db.prepare('UPDATE flows SET name=?, description=?, definition=?, revision=?, updated_at=? WHERE id=?').run(
-          langDefinition.name, langDefinition.description, JSON.stringify(langDefinition), Number(existingLang.revision || 1) + 1, now, 'flow_language_strip');
-        this.bumpRevision();
+      const isCurrentOverallBitrateTemplate = steps.length === 24
+        && steps.some((s) => s.id === 'step-check-codec' && s.pluginId === 'builtin-tdarr-check-video-codec')
+        && steps.some((s) => s.id === 'step-bitrate-1080' && s.pluginId === 'builtin-tdarr-check-overall-bitrate')
+        && steps.some((s) => s.id === 'step-bitrate-4k' && s.pluginId === 'builtin-tdarr-check-overall-bitrate')
+        && steps.some((s) => s.id === 'step-set-encoder' && s.pluginId === 'builtin-tdarr-ffmpeg-command-set-video-encoder');
+      return isLegacyTemplate || isPluginOnlyTemplate || isHealthCheckTemplate || isVideoBitrateHevcTemplate || isCurrentOverallBitrateTemplate;
+    };
+    const insertFlow = (id, definition) => {
+      this.db.prepare(`INSERT INTO flows (id, name, description, definition, builtin, revision, created_at, updated_at)
+        VALUES (?, ?, ?, ?, 0, 1, ?, ?)`).run(id, definition.name, definition.description, JSON.stringify(definition), now, now);
+      return true;
+    };
+    const refreshShippedFlow = (id, definition) => {
+      const existing = this.getFlow(id);
+      if (!existing) return insertFlow(id, definition);
+      const old = existing.definition || {};
+      if (!isShippedLanguageTemplate(old)) return false; // leave user-edited flows untouched
+      if (JSON.stringify(old) === JSON.stringify(definition) && existing.name === definition.name && existing.description === definition.description) return false;
+      this.db.prepare('UPDATE flows SET name=?, description=?, definition=?, revision=?, updated_at=? WHERE id=?').run(
+        definition.name, definition.description, JSON.stringify(definition), Number(existing.revision || 1) + 1, now, id);
+      return true;
+    };
+
+    let flowChanged = false;
+    if (refreshShippedFlow('flow_tv', tvFlowDefinition())) flowChanged = true;
+    if (refreshShippedFlow('flow_movies', moviesFlowDefinition())) flowChanged = true;
+    if (!this.getFlow('flow_music')) {
+      const musicDefinition = musicQualityFlowDefinition();
+      this.db.prepare(`INSERT INTO flows (id, name, description, definition, builtin, revision, created_at, updated_at)
+        VALUES (?, ?, ?, ?, 0, 1, ?, ?)`).run('flow_music', musicDefinition.name, musicDefinition.description, JSON.stringify(musicDefinition), now, now);
+      flowChanged = true;
+    }
+
+    // Migrate the old single language-strip flow to per-library TV/Movies flows only when it is
+    // still a shipped template. Reassign its libraries, then remove the legacy row when unused.
+    const legacyLang = this.getFlow('flow_language_strip');
+    if (legacyLang && isShippedLanguageTemplate(legacyLang.definition || {})) {
+      const targetFor = (lib) => (lib.media_type === 'movies' ? 'flow_movies' : lib.media_type === 'music' ? 'flow_music' : 'flow_tv');
+      const legacyLibs = this.listLibraries().filter((l) => l.flow_id === 'flow_language_strip');
+      for (const lib of legacyLibs) {
+        if (!this.getFlow(targetFor(lib))) continue;
+        this.db.prepare('UPDATE libraries SET flow_id=?, updated_at=? WHERE id=?').run(targetFor(lib), now, lib.id);
+        flowChanged = true;
+      }
+      const stillUsed = this.db.prepare('SELECT id FROM libraries WHERE flow_id = ? LIMIT 1').get('flow_language_strip');
+      if (!stillUsed) {
+        this.db.prepare('DELETE FROM flows WHERE id = ?').run('flow_language_strip');
+        flowChanged = true;
       }
     }
+    if (flowChanged && flowsPreExisting) this.bumpRevision();
   }
 
   now() { return new Date().toISOString(); }

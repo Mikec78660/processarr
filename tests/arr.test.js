@@ -208,7 +208,7 @@ test('Arr onboarding reads root folder, creates ProcessArr library/folders, prov
     assert.equal(library.import_path, result.importPath);
     assert.equal(library.arr_app_id, appRec.id);
     assert.equal(library.media_type, 'tv');
-    assert.equal(library.flow_id, 'flow_basic_copy');
+    assert.equal(library.flow_id, 'flow_tv');
     assert.equal(library.enabled, 1);
     assert.equal(library.profile_sync, 1);
 

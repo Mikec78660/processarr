@@ -166,7 +166,8 @@ export async function onboardApp(store, app, settings = {}, opts = {}) {
     importPath, torrentFolder, name: opts.blackholeName || 'ProcessArr Blackhole'
   });
 
-  const flow = store.getFlow('flow_basic_copy') || store.listFlows()[0];
+  const preferredFlowId = meta.mediaType === 'music' ? 'flow_music' : meta.mediaType === 'movies' ? 'flow_movies' : 'flow_tv';
+  const flow = store.getFlow(preferredFlowId) || store.getFlow('flow_basic_copy') || store.listFlows()[0];
   if (!flow) throw new Error('No ProcessArr flow is available for the new library');
   const existingLib = store.listLibraries().find((l) => l.arr_app_id === app.id && l.media_type === meta.mediaType);
   const library = store.saveLibrary(existingLib?.id || null, {
@@ -178,7 +179,7 @@ export async function onboardApp(store, app, settings = {}, opts = {}) {
     flowId: flow.id,
     arrAppId: app.id,
     enabled: true,
-    profileSync: true
+    profileSync: String(settings.profileSyncEnabled ?? 'true').toLowerCase() !== 'false'
   });
 
   const remoteMapping = await provisionRemotePathMapping(app, {
