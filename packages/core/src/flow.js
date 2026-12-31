@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { compilePlugin, resolveInputs, pluginSummary } from './plugins.js';
+import { runTdarrPlugin } from './tdarr-runtime.js';
 
 function normalizeConnection(edge, index) {
   if (!edge || typeof edge !== 'object') return null;
@@ -219,7 +220,7 @@ export function validateFlow(definition, plugins) {
  * one connection fired. An unconnected output (for example output 2 with no
  * outgoing edge) cleanly skips the job.
  */
-export async function runFlow({ flow: definition, plugins, filePath, librarySourcePath = '', libraryImportPath = '', library = null, variables = {}, ffmpegPath = '', ffprobePath = '', onProgress = () => {}, onLog = () => {} }) {
+export async function runFlow({ flow: definition, plugins, filePath, librarySourcePath = '', libraryImportPath = '', library = null, app = null, variables = {}, ffmpegPath = '', ffprobePath = '', onProgress = () => {}, onLog = () => {} }) {
   const validation = validateFlow(definition, plugins);
   if (!validation.valid) throw new Error(`Invalid flow: ${validation.problems.join('; ')}`);
   const flow = validation.flow;
@@ -236,10 +237,12 @@ export async function runFlow({ flow: definition, plugins, filePath, librarySour
     librarySourcePath,
     libraryImportPath,
     library,
+    app,
     ffmpegPath: ffmpegPath || process.env.PROCESSARR_FFMPEG || 'ffmpeg',
     ffprobePath: ffprobePath || process.env.PROCESSARR_FFPROBE || (ffmpegPath ? String(ffmpegPath).replace(/ffmpeg$/, 'ffprobe') : (process.env.PROCESSARR_FFMPEG ? String(process.env.PROCESSARR_FFMPEG).replace(/ffmpeg$/, 'ffprobe') : 'ffprobe')),
     variables: { ...(variables || {}) },
     logs,
+    tdarrPlugin: (key, inputs) => runTdarrPlugin(key, ctx, inputs),
     log: emitLog,
     progress: (pct) => onProgress(Math.max(0, Math.min(100, Number(pct) || 0)))
   };

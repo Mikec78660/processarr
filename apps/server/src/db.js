@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { getBuiltinPlugins, compilePlugin, pluginSummary, normalizeFlowDefinition } from '@processarr/core';
+import { getBuiltinPlugins, compilePlugin, pluginSummary, normalizeFlowDefinition, languageStripFlowDefinition } from '@processarr/core';
 
 const SETTING_DEFAULTS = {
   serverName: 'processarr',
@@ -139,6 +139,11 @@ export class Store {
       };
       this.db.prepare(`INSERT INTO flows (id, name, description, definition, builtin, revision, created_at, updated_at)
         VALUES (?, ?, ?, ?, 0, 1, ?, ?)`).run('flow_basic_copy', definition.name, definition.description, JSON.stringify(definition), now, now);
+    }
+    if (!this.getFlow('flow_language_strip')) {
+      const definition = languageStripFlowDefinition();
+      this.db.prepare(`INSERT INTO flows (id, name, description, definition, builtin, revision, created_at, updated_at)
+        VALUES (?, ?, ?, ?, 0, 1, ?, ?)`).run('flow_language_strip', definition.name, definition.description, JSON.stringify(definition), now, now);
     }
   }
 
@@ -500,8 +505,9 @@ export class Store {
 
   definitionsPayload() {
     const flows = this.listFlows().map((f) => ({ id: f.id, name: f.name, description: f.description, revision: f.revision, definition: f.definition }));
-    const plugins = this.listPlugins().map((p) => ({ id: p.id, name: p.name, description: p.description, kind: p.kind, builtin: p.builtin, code: p.code, inputs: p.inputs, outputs: p.outputs }));
-    return { revision: Number(this.getSetting('definitionRevision', '0')), flows, plugins, libraries: this.listLibraries(), settings: this.publicSettings() };
+    const plugins = this.listPlugins().map((p) => ({ id: p.id, name: p.name, description: p.description, category: p.category, kind: p.kind, builtin: p.builtin, code: p.code, inputs: p.inputs, outputs: p.outputs }));
+    const apps = this.listApps().map((a) => ({ id: a.id, name: a.name, type: a.type, base_url: a.base_url, api_key: a.api_key, import_path: a.import_path, enabled: a.enabled }));
+    return { revision: Number(this.getSetting('definitionRevision', '0')), flows, plugins, libraries: this.listLibraries(), apps, settings: this.publicSettings() };
   }
   publicSettings() {
     const s = this.getSettings();

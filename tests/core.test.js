@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { compilePlugin, getBuiltinPlugins, resolveInputs, validateFlow, runFlow } from '@processarr/core';
+import { compilePlugin, getBuiltinPlugins, resolveInputs, validateFlow, runFlow, languageStripFlowDefinition } from '@processarr/core';
 
 function tmpDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'processarr-core-'));
@@ -28,6 +28,23 @@ test('built-in plugins compile with expected metadata', () => {
   assert.ok(plugins.some((p) => p.category === 'Audio'));
   assert.ok(plugins.some((p) => p.category === 'Video'));
   assert.ok(plugins.some((p) => p.category === 'Subtitles'));
+});
+
+test('Tdarr catalog and language-strip flow template are complete and valid', () => {
+  const plugins = getBuiltinPlugins();
+  const tdarr = plugins.filter((p) => /^builtin-tdarr-/.test(p.id));
+  assert.equal(tdarr.length, 108);
+  const categories = new Set(tdarr.map((p) => p.category));
+  assert.deepEqual([...categories].sort(), ['Audio', 'FFmpeg', 'File', 'Flow', 'Subtitles', 'Utility', 'Video']);
+  const def = languageStripFlowDefinition();
+  const v = validateFlow(def, plugins);
+  assert.equal(v.valid, true, v.problems.join('; '));
+  assert.ok(def.steps.some((s) => s.pluginId === 'builtin-tdarr-processed-check'));
+  assert.ok(def.steps.some((s) => s.pluginId === 'builtin-tdarr-custom-function'));
+  const resolve = def.steps.find((s) => s.id === 'step-resolve');
+  assert.match(resolve.inputs.code, /originalLanguage/);
+  assert.match(def.steps.find((s) => s.id === 'step-remove-audio').inputs.code, /codec_type.*audio/s);
+  assert.match(def.steps.find((s) => s.id === 'step-remove-subs-en').inputs.code, /subtitle/);
 });
 
 test('compilePlugin rejects bad syntax and missing run()', () => {

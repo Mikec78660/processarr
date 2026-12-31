@@ -21,7 +21,7 @@ async function req(base, endpoint, options = {}) {
   return { status: res.status, json, text };
 }
 
-test('server boots with the built-in plugin library, one flow, and zero nodes', async () => {
+test('server boots with the built-in plugin library, two flows, and zero nodes', async () => {
   const dir = tmpDir();
   const runtime = startServer({ dataDir: dir, port: 0, scheduler: false, configPath: '' });
   try {
@@ -36,10 +36,15 @@ test('server boots with the built-in plugin library, one flow, and zero nodes', 
     assert.ok(plugins.json.plugins.every((p) => p.builtin === true));
     assert.ok(plugins.json.plugins.every((p) => typeof p.category === 'string' && p.category.length > 0));
     const flows = await req(url, '/api/flows');
-    assert.equal(flows.json.flows.length, 1);
-    assert.equal(flows.json.flows[0].valid, true);
-    assert.equal(flows.json.flows[0].definition.steps.length, 3);
-    assert.equal(flows.json.flows[0].definition.connections.length, 2);
+    assert.equal(flows.json.flows.length, 2);
+    const basic = flows.json.flows.find((f) => f.id === 'flow_basic_copy');
+    assert.equal(basic.valid, true);
+    assert.equal(basic.definition.steps.length, 3);
+    assert.equal(basic.definition.connections.length, 2);
+    const strip = flows.json.flows.find((f) => f.id === 'flow_language_strip');
+    assert.equal(strip.valid, true);
+    assert.equal(strip.definition.steps.length, 17);
+    assert.equal(strip.definition.connections.length, 21);
     const nodes = await req(url, '/api/nodes');
     assert.equal(nodes.json.nodes.length, 0);
     const dash = await req(url, '/api/dashboard');
@@ -155,7 +160,7 @@ test('server node API authenticates with pair token and updates node state', asy
     const defs = await req(url, '/api/node/definitions', { headers: { 'x-node-token': token } });
     assert.equal(defs.status, 200);
     assert.ok(defs.json.plugins.length >= 20);
-    assert.equal(defs.json.flows.length, 1);
+    assert.equal(defs.json.flows.length, 2);
     assert.ok(Array.isArray(defs.json.libraries));
     const rem = await req(url, `/api/nodes/${nodeId}`, { method: 'DELETE' });
     assert.equal(rem.status, 200);

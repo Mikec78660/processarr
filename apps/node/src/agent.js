@@ -246,6 +246,7 @@ export class NodeAgent {
     const flow = (defs.flows || []).find((f) => f.id === job.flow_id);
     if (!flow) throw new Error(`Flow ${job.flow_id} not found in server definitions`);
     const library = (defs.libraries || []).find((l) => l.id === job.library_id) || null;
+    const app = library?.arr_app_id ? ((defs.apps || []).find((a) => a.id === library.arr_app_id) || null) : null;
     const lookup = (id) => pluginById.get(id);
     const started = Date.now();
     const result = await runFlow({
@@ -255,6 +256,7 @@ export class NodeAgent {
       librarySourcePath: library?.source_path || '',
       libraryImportPath: library?.import_path || '',
       library,
+      app,
       variables: job.variables || {},
       onProgress: (pct) => {
         entry.progress = pct;
