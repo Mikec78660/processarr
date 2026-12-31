@@ -176,6 +176,7 @@ function normalizeInput(raw, index) {
       ? raw.options.map((o) => (typeof o === 'string' ? { value: o, label: o } : { value: String(o.value ?? o.name ?? ''), label: String(o.label ?? o.value ?? o.name ?? '') }))
       : raw.options;
   }
+  if (raw.optionsSource) input.optionsSource = String(raw.optionsSource);
   return input;
 }
 

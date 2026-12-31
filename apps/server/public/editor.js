@@ -792,13 +792,21 @@ function onPortPointerDown(e) {
 }
 
 // ---------- Inspector ----------
+function resolveInputOptions(def) {
+  if (def.optionsSource === 'flows') {
+    const flows = (edState.flows || []).filter((f) => f.id !== edState.flowId);
+    return [{ value: '', label: '— Select flow —' }, ...flows.map((f) => ({ value: f.id, label: f.name || f.id }))];
+  }
+  return (def.options || []).map((o) => typeof o === 'string' ? { value: o, label: o } : o);
+}
+
 function inputFieldHtml(def, value) {
   const val = value !== undefined ? value : def.default;
   if (def.type === 'checkbox') {
     return `<div class="field"><label class="check-row"><input type="checkbox" data-input="${attr(def.name)}" ${val === true || val === 'true' || val === 'on' ? 'checked' : ''}> <span>${esc(def.label || def.name)}</span></label>${def.help ? `<div class="help">${esc(def.help)}</div>` : ''}</div>`;
   }
   if (def.type === 'select') {
-    const options = (def.options || []).map((o) => typeof o === 'string' ? { value: o, label: o } : o);
+    const options = resolveInputOptions(def);
     return `<div class="field"><label>${esc(def.label || def.name)}${def.required ? '<span class="req">*</span>' : ''}</label><select data-input="${attr(def.name)}">${options.map((o) => `<option value="${attr(o.value)}" ${String(val) === String(o.value) ? 'selected' : ''}>${esc(o.label || o.value)}</option>`).join('')}</select>${def.help ? `<div class="help">${esc(def.help)}</div>` : ''}</div>`;
   }
   if (def.type === 'textarea') {
@@ -1204,6 +1212,8 @@ async function boot() {
   try {
     const pluginsRes = await api('/api/plugins');
     edState.plugins = pluginsRes.plugins || [];
+    const flowsRes = await api('/api/flows');
+    edState.flows = flowsRes.flows || [];
     if (edState.flowId) {
       const res = await api(`/api/flows/${encodeURIComponent(edState.flowId)}`);
       edState.flow = res.flow;
