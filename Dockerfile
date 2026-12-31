@@ -38,10 +38,14 @@ RUN set -eux; \
     wget -qO - https://repo.jellyfin.org/debian/jellyfin_team.gpg.key | gpg --dearmor -o /etc/apt/keyrings/jellyfin.gpg; \
     echo "deb [signed-by=/etc/apt/keyrings/jellyfin.gpg] https://repo.jellyfin.org/debian bookworm main" > /etc/apt/sources.list.d/jellyfin.list; \
     apt-get update; \
-    apt-get install -y --no-install-recommends jellyfin-ffmpeg7 libva2 intel-media-va-driver mesa-va-drivers; \
+    apt-get install -y --no-install-recommends jellyfin-ffmpeg7 libva2 intel-media-va-driver mesa-va-drivers handbrake-cli mkvtoolnix libfontconfig1 libfreetype6; \
+    wget -qO /tmp/dovi_tool.tar.gz https://github.com/quietvoid/dovi_tool/releases/download/2.3.2/dovi_tool-2.3.2-x86_64-unknown-linux-musl.tar.gz; \
+    tar -xzf /tmp/dovi_tool.tar.gz -C /tmp; install -m 0755 /tmp/dovi_tool /usr/local/bin/dovi_tool; rm -f /tmp/dovi_tool.tar.gz /tmp/dovi_tool; \
     rm -rf /var/lib/apt/lists/*; \
     if [ -x /usr/lib/jellyfin-ffmpeg/ffmpeg ]; then ln -sf /usr/lib/jellyfin-ffmpeg/ffmpeg /usr/local/bin/ffmpeg; else echo "jellyfin ffmpeg binary missing" >&2; exit 1; fi; \
-    /usr/local/bin/ffmpeg -version | head -n 1
+    if [ -x /usr/lib/jellyfin-ffmpeg/ffprobe ]; then ln -sf /usr/lib/jellyfin-ffmpeg/ffprobe /usr/local/bin/ffprobe; else echo "jellyfin ffprobe binary missing" >&2; exit 1; fi; \
+    /usr/local/bin/ffmpeg -version | head -n 1; \
+    HandBrakeCLI --version 2>&1 | head -n 2; mkvmerge --version; dovi_tool --version
 
 ENV PROCESSARR_NODE_PORT=8788 \
     PROCESSARR_NODE_HOST=0.0.0.0 \

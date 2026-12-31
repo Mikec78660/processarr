@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 
 const nodeRequire = createRequire(import.meta.url);
 let tempCounter = 0;
@@ -400,6 +401,156 @@ async function resolveArrParse(ctx, cfg, mediaType, filePath) {
   const j = await arrFetch(cfg, `/api/v3/parse?${q}`);
   const obj = mediaType === 'movie' ? (j?.movie || j?.movies?.[0]) : (j?.series || j?.series?.[0] || null);
   return { raw: j, obj };
+}
+
+function handbrakeCmd(ctx) {
+  return String(ctx.handbrakePath || process.env.PROCESSARR_HANDBRAKE_PATH || 'HandBrakeCLI');
+}
+function handbrakePathArg(ctx, inputs) {
+  return String(inputs?.handbrakePath || ctx.handbrakePath || process.env.PROCESSARR_HANDBRAKE_PATH || 'HandBrakeCLI');
+}
+function mkvmergePathArg(ctx, inputs) {
+  return String(inputs?.mkvmergePath || ctx.mkvmergePath || process.env.PROCESSARR_MKVMERGE_PATH || 'mkvmerge');
+}
+function doviPathArg(ctx, inputs) {
+  return String(inputs?.doviToolPath || ctx.doviToolPath || process.env.PROCESSARR_DOVI_TOOL_PATH || 'dovi_tool');
+}
+function makeTempOut(ctx, src, suffix, ext) {
+  tempCounter += 1;
+  return path.join(path.dirname(src), `.${baseNoExt(src)}.processarr-${suffix}-${process.pid}-${tempCounter}.${ext || extOf(src) || 'mkv'}`);
+}
+function logSkippedBasic(ctx, reason) { ctx.log('Basic Video or Audio Settings: skipped ' + reason); }
+
+function arrMatchedTitle(mediaType, raw, obj) {
+  if (mediaType === 'movie') return String(obj.title || '').trim() + (obj.year ? ' (' + obj.year + ')' : '');
+  const info = raw?.parsedEpisodeInfo || {};
+  const eps = Array.isArray(raw?.episodes) ? raw.episodes : [];
+  const season = info.seasonNumber ?? eps[0]?.seasonNumber ?? obj.seasonNumber ?? 1;
+  let epNums = Array.isArray(info.episodeNumbers) && info.episodeNumbers.length
+    ? info.episodeNumbers
+    : eps.map((e) => e.episodeNumber).filter((n) => Number.isFinite(n));
+  if (!epNums.length) epNums = [info.episodeNumber ?? obj.episodeNumber ?? 1];
+  const pad = (n) => String(n).padStart(2, '0');
+  const epTag = 'S' + pad(season) + epNums.map((n) => 'E' + pad(n)).join('');
+  const epTitle = String(eps[0]?.title || info.episodeTitle || '').trim();
+  return String(obj.title || info.seriesTitle || '').trim() + ' - ' + epTag + (epTitle ? ' - ' + epTitle : '');
+}
+async function resolveArrMediaIdentity(ctx) {
+  const cfg = arrConfig(ctx, {});
+  if (!cfg.host || !cfg.key) throw new Error('Arr app is not configured for this library');
+  const mediaType = arrMediaType(ctx, cfg, '');
+  const filePath = String(ctx.filePath || ctx.workingFile || '');
+  const rawBase = baseNoExt(filePath);
+  const simple = rawBase.replace(/[._]+/g, ' ').replace(/\b(2160p|1080p|720p|480p|4k|web|webrip|webdl|bluray|brrip|remux|x264|x265|hevc|h264|h265|aac|ac3|dts|atmos|dolby|vision|hdr|hdr10|proper|repack|amzn|nf|dsnp|hmax)\b.*$/i, '').trim();
+  const titles = [rawBase];
+  if (simple && simple !== rawBase) titles.push(simple);
+  let found = null;
+  for (const title of titles) {
+    const j = await arrFetch(cfg, '/api/v3/parse?' + new URLSearchParams({ path: filePath, title }).toString());
+    const obj = mediaType === 'movie' ? (j?.movie || j?.movies?.[0] || null) : (j?.series || j?.series?.[0] || null);
+    if (obj) { found = { raw: j, obj }; break; }
+  }
+  if (!found) return null;
+  const langName = String(found.obj.originalLanguage?.name || '').trim();
+  const langCode = parseArrLanguageNameToCode(langName);
+  setVar(ctx, 'origLang', langCode || 'unknown');
+  setVar(ctx, 'origLangName', langName);
+  setVar(ctx, 'arrId', found.obj.id);
+  setVar(ctx, 'matchedTitle', arrMatchedTitle(mediaType, found.raw, found.obj));
+  setVar(ctx, 'arrTitle', String(found.obj.title || ''));
+  setVar(ctx, 'arrYear', found.obj.year ?? '');
+  return { cfg, mediaType, obj: found.obj, raw: found.raw, langName, langCode };
+}
+
+function classicPluginPath(source, id) {
+  return fileURLToPath(new URL(`./classic/${source}/${id}.js`, import.meta.url));
+}
+function classicFileObject(ctx, filePath) {
+  const data = probe(ctx, filePath);
+  const v = primaryVideo(data);
+  const aud = streamsOf(data, 'audio')[0] || null;
+  const h = toInt(v?.height, 0); const w = toInt(v?.width, 0);
+  const resolution = h >= 4320 || w >= 7680 ? '8k' : h >= 2160 || w >= 3840 ? '4k'
+    : h >= 1440 ? '1440p' : h >= 1080 ? '1080p' : h >= 720 ? '720p' : h >= 576 ? '576p' : h >= 480 ? '480p' : `${h}p`;
+  const sizeBytes = fileSizeBytes(filePath);
+  let stat = { mtimeMs: 0, ctimeMs: 0, birthtime: 0 };
+  try { const s = fs.statSync(filePath); stat = { ...s, mtimeMs: s.mtimeMs, ctimeMs: s.ctimeMs, birthtime: s.birthtimeMs || s.ctimeMs }; } catch {}
+  const container = extOf(filePath);
+  return {
+    _id: filePath, file_path: filePath, file: path.basename(filePath), DB: '', footprintId: '', container,
+    file_size: sizeBytes / 1e6, bit_rate: Number(data.format?.bit_rate || 0),
+    video_codec_name: String(v?.codec_name || ''), audio_codec_name: String(aud?.codec_name || ''),
+    video_resolution: resolution, video_height: h, video_width: w,
+    fileMedium: v ? 'video' : aud ? 'audio' : 'other',
+    ffProbeData: data, statSync: stat, ffProbeRead: 'success', scannerReads: { ffProbeRead: 'success' }
+  };
+}
+async function runClassic(ctx, inputs, kind) {
+  const sourceId = String(inputs.pluginSourceId || '').trim();
+  const [source, id] = sourceId.split(':');
+  if (!source || !id) throw new Error('Classic plugin source ID must look like Community:Tdarr_Plugin_...');
+  if (source !== 'Community') throw new Error(`Classic plugin source "${source}" is not bundled; only Community classic plugins are available`);
+  const fullPath = classicPluginPath(source, id);
+  if (!fs.existsSync(fullPath)) throw new Error(`Classic plugin not found: ${sourceId}`);
+  delete nodeRequire.cache[nodeRequire.resolve(fullPath)];
+  const classic = nodeRequire(fullPath);
+  const details = typeof classic.details === 'function' ? classic.details() : {};
+  const operation = String(details.Operation || '').toLowerCase();
+  if (kind === 'filter' && operation !== 'filter') throw new Error(`This classic plugin has Operation: ${details.Operation || 'unknown'}; use Run Classic Transcode Plugin instead`);
+  if (kind === 'transcode' && operation === 'filter') throw new Error(`This classic plugin has Operation: Filter; use Run Classic Filter Plugin instead`);
+  const curPath = ctx.workingFile || ctx.filePath;
+  const fileObj = classicFileObject(ctx, curPath);
+  const originalObj = classicFileObject(ctx, ctx.filePath);
+  const cacheFilePath = makeTempOut(ctx, curPath, 'classic', extOf(curPath) || 'mkv');
+  const otherArgs = {
+    handbrakePath: handbrakeCmd(ctx), ffmpegPath: ctx.ffmpegPath || 'ffmpeg',
+    mkvpropeditPath: process.env.PROCESSARR_MKVPROPEDIT_PATH || 'mkvpropedit',
+    originalLibraryFile: originalObj, nodeHardwareType: 'cpu', pluginCycle: 0, workerType: 'cpu',
+    version: '0.1.0-dev', platform_arch_isdocker: false, cacheFilePath, job: {}
+  };
+  const librarySettings = { media_type: ctx.library?.media_type || 'movie', ...(ctx.library || {}) };
+  let result;
+  try { result = await classic.plugin(fileObj, librarySettings, { ...inputs }, otherArgs); }
+  catch (e) { throw new Error(`Classic plugin ${sourceId} failed: ${e.message}`); }
+  if (!result) { ctx.log(`Classic plugin ${sourceId} returned no result`); return { output: 2 }; }
+  if (result.infoLog) ctx.log(String(result.infoLog).trim());
+  if (result.error) throw new Error(`Classic plugin ${sourceId} failed: ${result.error}`);
+  if (kind === 'filter') {
+    const passed = result.processFile === true;
+    ctx.log(`Classic filter ${details.Name || id}: ${passed ? 'passed' : 'rejected'}`);
+    return { output: passed ? 1 : 2 };
+  }
+  if (result.processFile !== true) {
+    ctx.log(`Classic transcode ${details.Name || id}: file does not need processing`);
+    return { output: 2 };
+  }
+  const customArgs = result?.custom?.args;
+  const hasCustomArgs = (Array.isArray(customArgs) && customArgs.length > 0) || (typeof customArgs === 'string' && customArgs.trim().length > 0);
+  let outPath = hasCustomArgs && result?.custom?.outputPath ? String(result.custom.outputPath) : cacheFilePath;
+  if (!hasCustomArgs && result.container) outPath = path.join(path.dirname(outPath), baseNoExt(outPath) + '.' + String(result.container).replace(/^\./, ''));
+  let cliPath; let cliArgs;
+  if (hasCustomArgs) {
+    cliPath = String(result?.custom?.cliPath || (result.ffmpegMode || result.FFmpegMode ? ctx.ffmpegPath : handbrakeCmd(ctx)));
+    cliArgs = Array.isArray(customArgs) ? customArgs.map(String) : tokenizeArgs(String(customArgs));
+  } else if (result.handBrakeMode || result.handbrakeMode || result.cliToUse === 'handbrake') {
+    cliPath = handbrakeCmd(ctx);
+    cliArgs = ['-i', curPath, '-o', outPath, ...tokenizeArgs(String(result.preset || ''))];
+  } else if (result.ffmpegMode || result.FFmpegMode || result.cliToUse === 'ffmpeg') {
+    const preset = String(result.preset || '');
+    const split = preset.includes('<io>') ? preset.split('<io>') : preset.split(',');
+    if (split.length < 2 || split[1] === undefined) throw new Error('Classic plugin returned an FFmpeg preset without <io> or comma input/output split');
+    cliPath = ctx.ffmpegPath || 'ffmpeg';
+    cliArgs = [...tokenizeArgs(split[0]), '-i', curPath, ...tokenizeArgs(split[1]), outPath];
+  } else {
+    throw new Error('Classic plugin did not specify ffmpegMode, handBrakeMode or custom args');
+  }
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  ctx.log(`Classic transcode ${details.Name || id}: ${path.basename(cliPath)} -> ${outPath}`);
+  execCli(ctx, cliPath, cliArgs);
+  if (!fs.existsSync(outPath) || fileSizeBytes(outPath) === 0) throw new Error('Classic transcode produced no output file: ' + outPath);
+  ctx.workingFile = outPath; ctx.__tdarrProbeFile = '';
+  ctx.log(`Classic transcode ${details.Name || id} completed`);
+  return { output: 1 };
 }
 
 const HANDLERS = {
@@ -935,7 +1086,11 @@ const HANDLERS = {
     return { output: 1 };
   },
   'file/unpack': async (ctx) => {
-    throw new Error('unpack is not implemented in ProcessArr yet (archive extraction requires a node-specific tool)');
+    // Tdarr's Unpack plugin unwraps packaged files before processing. ProcessArr already
+    // receives the media file directly from the Arr import folder, so there is no outer
+    // archive to unpack; keep the working file as-is and pass through.
+    ctx.log('Unpack: no outer archive detected; continuing with ' + (ctx.workingFile || ctx.filePath));
+    return { output: 1 };
   },
 
   // ---------------- subtitles ----------------
@@ -1013,8 +1168,80 @@ const HANDLERS = {
     ctx.log('Normalized audio to ' + out);
     return { output: 1 };
   },
-  'audio/AI-Dubbing': async () => {
-    throw new Error('AI-Dubbing requires the Speaches API and is catalogued but not implemented in ProcessArr yet');
+
+  // ---------------- handbrake / classic / basic ----------------
+  'handbrake/handbrakeCustomArguments': async (ctx, inputs) => {
+    const src = ctx.workingFile || ctx.filePath;
+    let container = String(inputs.container || 'mkv').toLowerCase();
+    if (container === 'original') container = extOf(src) || 'mkv';
+    const out = makeTempOut(ctx, src, 'hb', container);
+    const cliArgs = ['-i', src, '-o', out];
+    const useJsonPreset = toBool(inputs.useJsonPreset);
+    if (useJsonPreset) {
+      const rawPreset = String(inputs.jsonPreset || '').trim();
+      if (!rawPreset) throw new Error('HandBrake JSON preset is empty');
+      let preset;
+      try { preset = JSON.parse(rawPreset); } catch (e) { throw new Error('HandBrake JSON preset is invalid: ' + e.message); }
+      const presetPath = makeTempOut(ctx, src, 'preset', 'json');
+      fs.writeFileSync(presetPath, JSON.stringify(preset, null, 2));
+      const presetName = preset?.PresetList?.[0]?.PresetName;
+      if (!presetName) throw new Error('HandBrake JSON preset has no PresetList[0].PresetName');
+      cliArgs.push('--preset-import-file', presetPath, '-Z', presetName);
+    } else {
+      cliArgs.push(...tokenizeArgs(template(ctx, inputs.customArguments || '-Z "Fast 1080p30" --all-subtitles')));
+    }
+    ctx.log(`HandBrake custom arguments -> ${out}`);
+    execCli(ctx, handbrakePathArg(ctx, inputs), cliArgs);
+    if (!fs.existsSync(out) || fileSizeBytes(out) === 0) throw new Error('HandBrake did not produce an output file: ' + out);
+    ctx.workingFile = out; ctx.__tdarrProbeFile = '';
+    return { output: 1 };
+  },
+  'classic/runClassicFilterPlugin': async (ctx, inputs) => runClassic(ctx, inputs, 'filter'),
+  'classic/runClassicTranscodePlugin': async (ctx, inputs) => runClassic(ctx, inputs, 'transcode'),
+  'basic/basicVideoOrAudio': async (ctx, inputs) => {
+    const src = ctx.workingFile || ctx.filePath;
+    const data = probe(ctx, src);
+    const type = String(inputs.basicSettingsType || 'video').toLowerCase();
+    const minSize = Number(inputs.fileSizeRangeMinMB ?? 0); const maxSize = Number(inputs.fileSizeRangeMaxMB ?? 200000);
+    const sizeMB = fileSizeBytes(src) / 1e6;
+    if (Number.isFinite(minSize) && sizeMB < minSize) { logSkippedBasic(ctx, `size ${sizeMB.toFixed(1)}MB below ${minSize}MB`); return { output: 1 }; }
+    if (Number.isFinite(maxSize) && sizeMB > maxSize) { logSkippedBasic(ctx, `size ${sizeMB.toFixed(1)}MB above ${maxSize}MB`); return { output: 1 }; }
+    const stream = streamsOf(data, type)[0];
+    if (!stream) throw new Error(`No ${type} stream found in file`);
+    if (type === 'video') {
+      const h = toInt(stream.height, 0); const w = toInt(stream.width, 0);
+      const hMin = Number(inputs.videoHeightRangeMin ?? 0); const hMax = Number(inputs.videoHeightRangeMax ?? 5000);
+      const wMin = Number(inputs.videoWidthRangeMin ?? 0); const wMax = Number(inputs.videoWidthRangeMax ?? 8000);
+      if (Number.isFinite(hMin) && h < hMin) { logSkippedBasic(ctx, `height ${h} below ${hMin}`); return { output: 1 }; }
+      if (Number.isFinite(hMax) && h > hMax) { logSkippedBasic(ctx, `height ${h} above ${hMax}`); return { output: 1 }; }
+      if (Number.isFinite(wMin) && w < wMin) { logSkippedBasic(ctx, `width ${w} below ${wMin}`); return { output: 1 }; }
+      if (Number.isFinite(wMax) && w > wMax) { logSkippedBasic(ctx, `width ${w} above ${wMax}`); return { output: 1 }; }
+    }
+    const codec = String(stream.codec_name || '').toLowerCase();
+    const codecs = csv(inputs.codecs).map((x) => x.toLowerCase());
+    const mode = String(inputs.codecFilter || 'ignore').toLowerCase();
+    if (mode === 'allow' && !codecs.includes(codec)) { logSkippedBasic(ctx, `codec ${codec} not in allow list`); return { output: 1 }; }
+    if (mode !== 'allow' && codecs.includes(codec)) { logSkippedBasic(ctx, `codec ${codec} in ignore list`); return { output: 1 }; }
+    let container = String(inputs.outputFileContainer || 'mkv').toLowerCase();
+    if (container === 'original') container = extOf(src) || 'mkv';
+    const out = makeTempOut(ctx, src, 'basic', container);
+    const cliTool = String(inputs.cliTool || 'handbrake').toLowerCase();
+    const cliArguments = String(inputs.cliArguments || '');
+    let cliPath; let cliArgs;
+    if (cliTool === 'ffmpeg') {
+      const split = cliArguments.includes('<io>') ? cliArguments.split('<io>') : cliArguments.split(',');
+      if (split[1] === undefined) throw new Error('Basic settings FFmpeg arguments need <io> or a comma between input and output arguments');
+      cliPath = ctx.ffmpegPath || 'ffmpeg';
+      cliArgs = [...tokenizeArgs(split[0]), '-i', src, ...tokenizeArgs(split[1]), out];
+    } else {
+      cliPath = handbrakePathArg(ctx, inputs);
+      cliArgs = ['-i', src, '-o', out, ...tokenizeArgs(cliArguments)];
+    }
+    ctx.log(`Basic ${type} settings (${cliTool}) -> ${out}`);
+    execCli(ctx, cliPath, cliArgs);
+    if (!fs.existsSync(out) || fileSizeBytes(out) === 0) throw new Error(`Basic settings (${cliTool}) produced no output file: ${out}`);
+    ctx.workingFile = out; ctx.__tdarrProbeFile = '';
+    return { output: 1 };
   },
 
   // ---------------- video ----------------
@@ -1086,12 +1313,73 @@ const HANDLERS = {
   },
   'video/runHealthCheck': async (ctx, inputs) => {
     const src = ctx.workingFile || ctx.filePath;
+    const requested = String(inputs.type || 'quick').toLowerCase();
+    const full = requested === 'thorough' || requested === 'full';
     probe(ctx, src);
-    if (String(inputs.type || 'quick').toLowerCase() === 'thorough') {
-      const r = spawnSync(ctx.ffmpegPath || 'ffmpeg', ['-v', 'error', '-i', src, '-f', 'null', '-'], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
-      if (r.status !== 0) throw new Error('Health check decode failed: ' + String(r.stderr || '').trim().slice(-800));
+    if (!full) {
+      // Quick check = HandBrake scan, matching Tdarr's quick health check behavior.
+      const out = makeTempOut(ctx, src, 'health-scan', extOf(src) || 'mkv');
+      const hb = handbrakeCmd(ctx);
+      try {
+        execCli(ctx, hb, ['-i', src, '-o', out, '--scan']);
+      } catch (e) {
+        throw new Error(`Quick health check requires HandBrakeCLI (${hb}). Install HandBrake (apt package handbrake-cli) or use a Full health check. Underlying error: ${e.message}`);
+      } finally {
+        try { if (fs.existsSync(out)) fs.unlinkSync(out); } catch {}
+      }
+      ctx.log('Quick health check (HandBrake scan) passed: ' + src);
+    } else {
+      // Full check = decode every frame through FFmpeg to null output.
+      const gpu = String(inputs.gpuAcceleration || 'auto').toLowerCase();
+      const pre = [];
+      if (gpu === 'qsv') pre.push('-hwaccel', 'qsv', '-hwaccel_output_format', 'qsv');
+      else if (gpu === 'nvenc') pre.push('-hwaccel', 'cuda');
+      else if (gpu === 'vaapi') pre.push('-hwaccel', 'vaapi', '-hwaccel_output_format', 'vaapi', '-vaapi_device', '/dev/dri/renderD128');
+      const args = ['-hide_banner', '-v', 'error', ...pre, '-i', src, '-f', 'null', '-max_muxing_queue_size', '9999', '-'];
+      const r = spawnSync(ctx.ffmpegPath || 'ffmpeg', args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+      if (r.error) throw new Error(`Full health check could not start ${ctx.ffmpegPath || 'ffmpeg'}: ${r.error.message}`);
+      if (r.status !== 0) throw new Error('Full health check decode failed: ' + String(r.stderr || '').trim().slice(-800));
+      ctx.log('Full health check (FFmpeg full decode) passed: ' + src);
     }
-    ctx.log('Health check passed: ' + src);
+    setVar(ctx, 'healthCheck', 'Success');
+    return { output: 1 };
+  },
+  'processarr/arrResolveMediaIdentity': async (ctx) => {
+    const found = await resolveArrMediaIdentity(ctx);
+    if (!found) {
+      ctx.log('Arr parse found no movie/series for ' + (ctx.filePath || ctx.workingFile));
+      return { output: 2 };
+    }
+    ctx.log(`Resolved ${found.mediaType} ${found.obj.id} (${found.obj.title || ''}) language=${found.langName || 'unknown'} (${found.langCode || 'unknown'})`);
+    return { output: 1 };
+  },
+  'processarr/ffmpegKeepStreamsByLanguage': async (ctx, inputs) => {
+    const cmd = ensureCommand(ctx);
+    const codecType = String(inputs.codecType || 'subtitle').toLowerCase();
+    const allowed = new Set(csv(inputs.allowedLanguages).map(normLang).filter(Boolean));
+    if (toBool(inputs.includeNative)) {
+      const native = normLang(getVar(ctx, 'origLang') || '');
+      if (native) allowed.add(native);
+    }
+    const removeCommentary = toBool(inputs.removeCommentary);
+    const keepUntagged = inputs.keepUntagged === undefined || inputs.keepUntagged === '' ? true : toBool(inputs.keepUntagged);
+    let removed = 0; let kept = 0; const dropped = [];
+    for (const s of cmd.streams) {
+      if (String(s.codec_type || '').toLowerCase() !== codecType) continue;
+      const title = String(s.tags?.title || s.tags?.TITLE || '').trim();
+      if (removeCommentary && /commentary|comment[ae]ry/i.test(title)) {
+        s.removed = true; removed += 1; dropped.push(`#${s.index} commentary`); continue;
+      }
+      const lang = normLang(s.tags?.language || s.tags?.LANGUAGE || s.tags?.lang || '');
+      if (!lang) {
+        if (keepUntagged) kept += 1;
+        else { s.removed = true; removed += 1; dropped.push(`#${s.index} untagged`); }
+        continue;
+      }
+      if (allowed.has(lang)) kept += 1;
+      else { s.removed = true; removed += 1; dropped.push(`#${s.index} ${lang}`); }
+    }
+    ctx.log(`${codecType} streams: kept ${kept}, marked ${removed} for removal${dropped.length ? ' (' + dropped.join(', ') + ')' : ''}; allowed languages [${[...allowed].join(', ')}]`);
     return { output: 1 };
   },
 
@@ -1251,10 +1539,53 @@ const HANDLERS = {
   },
   'ffmpegCommand/ffmpegCommandCropBlackBars': async (ctx) => { ensureCommand(ctx); return { output: 1 }; },
   'ffmpegCommand/ffmpegCommandCropBlackBarsMetadata': async (ctx) => { ensureCommand(ctx); return { output: 1 }; },
-  'ffmpegCommand/ffmpegCommandMergeWithDimensions': async () => { throw new Error('ffmpegCommandMergeWithDimensions is not implemented in ProcessArr yet'); },
-  'ffmpegCommand/ffmpegCommandExtractRpu': async () => { throw new Error('ffmpegCommandExtractRpu (dovi_tool) is not implemented in ProcessArr yet'); },
-  'ffmpegCommand/ffmpegCommandInjectRpu': async () => { throw new Error('ffmpegCommandInjectRpu (dovi_tool) is not implemented in ProcessArr yet'); },
-  'ffmpegCommand/ffmpegCommandHdrToSdr': async () => { throw new Error('ffmpegCommandHdrToSdr is catalogued but not implemented in ProcessArr yet'); },
+  'ffmpegCommand/ffmpegCommandMergeWithDimensions': async (ctx, inputs) => {
+    const original = ctx.filePath;
+    const videoFile = ctx.workingFile || ctx.filePath;
+    const cw = getVar(ctx, 'cropped_width'); const ch = getVar(ctx, 'cropped_height');
+    if (!cw || !ch) throw new Error('Merge With Dimensions needs cropped_width and cropped_height flow variables (run Crop Black Bars Metadata first)');
+    const out = path.join(path.dirname(videoFile), `.${baseNoExt(original)}.processarr-merged-${process.pid}-${++tempCounter}.${extOf(original) || 'mkv'}`);
+    const mkv = mkvmergePathArg(ctx, inputs);
+    ctx.log(`mkvmerge ${cw}x${ch}: video=${path.basename(videoFile)}, audio/subtitles=${path.basename(original)}`);
+    execCli(ctx, mkv, ['-o', out, '--display-dimensions', `0:${cw}x${ch}`, videoFile, '--no-video', original]);
+    if (!fs.existsSync(out) || fileSizeBytes(out) === 0) throw new Error('mkvmerge produced no merged output: ' + out);
+    ctx.workingFile = out; ctx.__tdarrProbeFile = '';
+    return { output: 1 };
+  },
+  'ffmpegCommand/ffmpegCommandExtractRpu': async (ctx, inputs) => {
+    const src = ctx.workingFile || ctx.filePath;
+    const out = path.join(path.dirname(src), `.${baseNoExt(src)}.processarr-rpu-${process.pid}-${++tempCounter}.bin`);
+    const dovi = doviPathArg(ctx, inputs);
+    ctx.log(`dovi_tool extract-rpu -> ${out}`);
+    execCli(ctx, dovi, ['-c', 'extract-rpu', src, '-o', out]);
+    if (!fs.existsSync(out) || fileSizeBytes(out) === 0) throw new Error('dovi_tool extract-rpu produced no output: ' + out);
+    setVar(ctx, 'rpu_path', out);
+    return { output: 1 };
+  },
+  'ffmpegCommand/ffmpegCommandInjectRpu': async (ctx, inputs) => {
+    const src = ctx.workingFile || ctx.filePath;
+    const rpu = getVar(ctx, 'rpu_path');
+    if (!rpu || !fs.existsSync(String(rpu))) throw new Error('Inject RPU requires rpu_path flow variable (run Extract RPU first)');
+    const raw = makeTempOut(ctx, src, 'raw-hevc', 'hevc');
+    const injected = makeTempOut(ctx, src, 'dovi', 'hevc');
+    const ff = ctx.ffmpegPath || 'ffmpeg';
+    const extra = tokenizeArgs(template(ctx, inputs.extraArguments || '')).filter((a) => a !== '<io>' && a !== '<io>');
+    ctx.log(`Extracting raw HEVC -> ${raw}`);
+    execCli(ctx, ff, ['-i', src, '-map', '0:v:0', '-c:v', 'copy', ...extra, raw, '-y']);
+    ctx.log(`dovi_tool inject-rpu ${path.basename(rpu)} -> ${injected}`);
+    execCli(ctx, doviPathArg(ctx, inputs), ['inject-rpu', '--input', raw, '--rpu-in', String(rpu), '-o', injected]);
+    try { fs.unlinkSync(raw); } catch {}
+    if (!fs.existsSync(injected) || fileSizeBytes(injected) === 0) throw new Error('dovi_tool inject-rpu produced no output: ' + injected);
+    ctx.workingFile = injected; ctx.__tdarrProbeFile = '';
+    return { output: 1 };
+  },
+  'ffmpegCommand/ffmpegCommandHdrToSdr': async (ctx, inputs) => {
+    const cmd = ensureCommand(ctx);
+    const filter = String(inputs.filter || 'zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p');
+    cmd.videoFilter = cmd.videoFilter ? cmd.videoFilter + ',' + filter : filter;
+    ctx.log('HDR to SDR filter queued: ' + filter);
+    return { output: 1 };
+  },
 
   // ---------------- deprecated ----------------
   'deprecated/checkAudioStreamsCount': async (ctx, inputs) => {

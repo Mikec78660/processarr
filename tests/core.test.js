@@ -19,7 +19,7 @@ test('built-in plugins compile with expected metadata', () => {
   assert.equal(plugins[2].kind, 'end');
   assert.ok(plugins.length >= 20, 'includes Tdarr-style plugin library');
   for (const p of plugins) {
-    assert.ok(['Flow', 'File', 'Utility', 'FFmpeg', 'Audio', 'Video', 'Subtitles', 'Metadata'].includes(p.category), `${p.name} has category`);
+    assert.ok(['Flow', 'File', 'Utility', 'FFmpeg', 'Audio', 'Video', 'Subtitles', 'HandBrake'].includes(p.category), `${p.name} has category`);
     assert.ok(Array.isArray(p.outputs) && p.outputs.length >= 1, `${p.name} declares outputs`);
   }
   assert.equal(plugins[0].category, 'Flow');
@@ -33,18 +33,31 @@ test('built-in plugins compile with expected metadata', () => {
 test('Tdarr catalog and language-strip flow template are complete and valid', () => {
   const plugins = getBuiltinPlugins();
   const tdarr = plugins.filter((p) => /^builtin-tdarr-/.test(p.id));
-  assert.equal(tdarr.length, 108);
+  assert.equal(tdarr.length, 107);
   const categories = new Set(tdarr.map((p) => p.category));
-  assert.deepEqual([...categories].sort(), ['Audio', 'FFmpeg', 'File', 'Flow', 'Subtitles', 'Utility', 'Video']);
+  assert.deepEqual([...categories].sort(), ['Audio', 'FFmpeg', 'File', 'Flow', 'HandBrake', 'Subtitles', 'Utility', 'Video']);
+  assert.ok(!plugins.some((p) => p.id === 'builtin-tdarr-ai-dubbing'), 'AI-Dubbing removed');
+  const health = plugins.find((p) => p.id === 'builtin-tdarr-run-health-check');
+  assert.equal(health.inputs.find((i) => i.name === 'type').type, 'select');
+  assert.deepEqual(health.inputs.find((i) => i.name === 'type').options.map((o) => o.value), ['quick', 'full', 'thorough']);
+  const classicFilter = plugins.find((p) => p.id === 'builtin-tdarr-run-classic-filter-plugin');
+  assert.match(classicFilter.inputs[0].help, /Community:Tdarr_Plugin_/);
   const def = languageStripFlowDefinition();
   const v = validateFlow(def, plugins);
   assert.equal(v.valid, true, v.problems.join('; '));
   assert.ok(def.steps.some((s) => s.pluginId === 'builtin-tdarr-processed-check'));
-  assert.ok(def.steps.some((s) => s.pluginId === 'builtin-tdarr-custom-function'));
+  assert.ok(!def.steps.some((s) => s.pluginId === 'builtin-tdarr-custom-function'), 'language flow uses no inline custom JS');
   const resolve = def.steps.find((s) => s.id === 'step-resolve');
-  assert.match(resolve.inputs.code, /originalLanguage/);
-  assert.match(def.steps.find((s) => s.id === 'step-remove-audio').inputs.code, /codec_type.*audio/s);
-  assert.match(def.steps.find((s) => s.id === 'step-remove-subs-en').inputs.code, /subtitle/);
+  assert.equal(resolve.pluginId, 'builtin-pa-arr-media-identity');
+  const audio = def.steps.find((s) => s.id === 'step-remove-audio');
+  assert.equal(audio.pluginId, 'builtin-pa-keep-streams-by-language');
+  assert.equal(audio.inputs.codecType, 'audio');
+  assert.equal(audio.inputs.allowedLanguages, 'eng');
+  const subs = def.steps.find((s) => s.id === 'step-remove-subs-en');
+  assert.equal(subs.pluginId, 'builtin-pa-keep-streams-by-language');
+  assert.equal(subs.inputs.codecType, 'subtitle');
+  assert.equal(subs.inputs.includeNative, true);
+  assert.equal(subs.inputs.removeCommentary, true);
 });
 
 test('compilePlugin rejects bad syntax and missing run()', () => {

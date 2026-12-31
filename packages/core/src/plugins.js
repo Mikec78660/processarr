@@ -3,7 +3,7 @@ import { TDARR_PLUGINS } from './tdarr-plugins.js';
 
 const require = createRequire(import.meta.url);
 
-export const PLUGIN_CATEGORIES = ['Flow', 'File', 'Utility', 'FFmpeg', 'Audio', 'Video', 'Subtitles', 'Metadata'];
+export const PLUGIN_CATEGORIES = ['Flow', 'File', 'Utility', 'FFmpeg', 'Audio', 'Video', 'Subtitles', 'HandBrake'];
 
 function normalizeCategory(raw, kind) {
   const value = String(raw || '').trim();
@@ -97,10 +97,48 @@ export const BUILTIN_END_CODE = `return {
   }
 };`;
 
+export const BUILTIN_ARR_IDENTITY_CODE = `return {
+  name: 'Arr Media Identity',
+  description: 'Looks up the media file in Radarr/Sonarr, then exposes original language, title and year as flow variables. Replaces the old custom JS parse block.',
+  category: 'Flow',
+  kind: 'step',
+  inputs: [],
+  outputs: [
+    { number: 1, label: 'Matched in Arr' },
+    { number: 2, label: 'Not matched' }
+  ],
+  async run(ctx) {
+    return await ctx.processarrPlugin('processarr/arrResolveMediaIdentity', {});
+  }
+};`;
+
+export const BUILTIN_KEEP_STREAMS_CODE = `return {
+  name: 'Keep Streams By Language (FFmpeg command)',
+  description: 'Marks audio or subtitle streams for removal when their language is not allowed. Can also keep the media native language from origLang and remove commentary tracks. Pairs with FFmpeg Command Set Subtitle/Audio Streams and Execute.',
+  category: 'FFmpeg',
+  kind: 'step',
+  inputs: [
+    { name: 'codecType', label: 'Stream type', type: 'select', default: 'subtitle', options: [
+      { value: 'audio', label: 'Audio' },
+      { value: 'subtitle', label: 'Subtitle' }
+    ] },
+    { name: 'allowedLanguages', label: 'Allowed languages', type: 'text', default: 'eng', help: 'ISO 639-2 language codes, comma separated (e.g. eng,fra).' },
+    { name: 'includeNative', label: 'Also keep the media native language', type: 'checkbox', default: false, help: 'Adds the origLang flow variable to the allowed list.' },
+    { name: 'removeCommentary', label: 'Remove commentary tracks', type: 'checkbox', default: false, help: 'Drops streams whose title contains commentary/commentary.' },
+    { name: 'keepUntagged', label: 'Keep untagged streams', type: 'checkbox', default: true, help: 'When off, streams with no language tag are marked for removal too.' }
+  ],
+  outputs: [{ number: 1, label: 'Continue' }],
+  async run(ctx, inputs) {
+    return await ctx.processarrPlugin('processarr/ffmpegKeepStreamsByLanguage', inputs);
+  }
+};`;
+
 export const BUILTIN_PLUGINS = [
   { id: 'builtin-start', slug: 'start', pluginName: 'start', code: BUILTIN_START_CODE },
   { id: 'builtin-copy', slug: 'copy-to-folder', pluginName: 'copyToFolder', code: BUILTIN_COPY_CODE },
-  { id: 'builtin-end', slug: 'end', pluginName: 'end', code: BUILTIN_END_CODE }
+  { id: 'builtin-end', slug: 'end', pluginName: 'end', code: BUILTIN_END_CODE },
+  { id: 'builtin-pa-arr-media-identity', slug: 'pa-arr-media-identity', pluginName: 'arrMediaIdentity', code: BUILTIN_ARR_IDENTITY_CODE },
+  { id: 'builtin-pa-keep-streams-by-language', slug: 'pa-keep-streams-by-language', pluginName: 'keepStreamsByLanguage', code: BUILTIN_KEEP_STREAMS_CODE }
 ];
 
 const LIBRARY_PLUGIN_DEFS = TDARR_PLUGINS;

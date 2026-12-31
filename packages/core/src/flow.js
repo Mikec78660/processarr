@@ -243,6 +243,7 @@ export async function runFlow({ flow: definition, plugins, filePath, librarySour
     variables: { ...(variables || {}) },
     logs,
     tdarrPlugin: (key, inputs) => runTdarrPlugin(key, ctx, inputs),
+    processarrPlugin: (key, inputs) => runTdarrPlugin(key, ctx, inputs),
     log: emitLog,
     progress: (pct) => onProgress(Math.max(0, Math.min(100, Number(pct) || 0)))
   };

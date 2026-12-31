@@ -329,14 +329,14 @@ function pluginCanvasNodeHtml(plugin) {
   return `<div class="plugin-canvas-preview">
     <div class="plugin-canvas-caption">Flow canvas preview</div>
     <div class="plugin-node-preview">
-      <span class="node-port node-port-in" title="Input connection point"><span>IN</span></span>
+      <span class="node-port node-port-in" title="Input connection point (top of node)"><span>IN</span></span>
       <div class="plugin-node-body">
         <div class="plugin-node-title">${esc(plugin.name || 'Plugin')} <span class="badge ${badgeClass}">${esc(kind)}</span></div>
         <div class="plugin-node-desc">${esc(String(plugin.description || 'No description').slice(0, 150))}</div>
         <div class="plugin-node-meta">${inputs.length} setting${inputs.length === 1 ? '' : 's'} · ${outputs.length} output${outputs.length === 1 ? '' : 's'}</div>
       </div>
       <div class="plugin-node-outputs">
-        ${outputs.map((o, idx) => `<div class="plugin-out-row" style="top:${18 + idx * 24}px"><span class="node-port node-port-out" title="Output ${esc(o.number)}: ${esc(o.label || '')}"><b>${esc(o.number)}</b></span><span class="plugin-out-label">${esc(o.label || `Output ${o.number}`)}</span></div>`).join('')}
+        ${outputs.map((o) => `<div class="plugin-out-row" title="Output ${esc(o.number)}: ${esc(o.label || '')}"><span class="node-port node-port-out"><b>${esc(o.number)}</b></span><span class="plugin-out-label">${esc(o.label || `Output ${o.number}`)}</span></div>`).join('')}
       </div>
     </div>
   </div>`;
@@ -498,7 +498,7 @@ function openImportModal(kind) {
 }
 
 // ---------- Plugins tab ----------
-const PLUGIN_CATEGORY_ORDER = ['Flow', 'File', 'Utility', 'FFmpeg', 'Audio', 'Video', 'Subtitles', 'Metadata'];
+const PLUGIN_CATEGORY_ORDER = ['Flow', 'File', 'Utility', 'FFmpeg', 'Audio', 'Video', 'Subtitles', 'HandBrake'];
 function pluginCategoryRank(cat) {
   const i = PLUGIN_CATEGORY_ORDER.indexOf(cat);
   return i === -1 ? PLUGIN_CATEGORY_ORDER.length : i;
@@ -522,7 +522,7 @@ function groupedPluginCardsHtml(plugins) {
 }
 async function renderPluginsTab() {
   await refreshBase();
-  view.innerHTML = `<div class="page-head"><div><h1>Plugins</h1><p>ProcessArr's plugin library mirrors Tdarr's flow plugins (108 Tdarr-derived plugins plus Start/Copy/End), grouped into the same categories (Flow, File, Utility, FFmpeg, Audio, Video, Subtitles). Plugins are plain JavaScript and can be edited inline; export/import them as JSON. The canvas preview shows each plugin's shape with input and output ports.</p></div>
+  view.innerHTML = `<div class="page-head"><div><h1>Plugins</h1><p>ProcessArr's plugin library mirrors Tdarr's flow plugins (107 Tdarr-derived plugins plus Start/Copy/End and reusable ProcessArr plugins such as Arr Media Identity and Keep Streams By Language), grouped into Flow, File, Utility, FFmpeg, Audio, Video, Subtitles and HandBrake categories. Plugins are plain JavaScript and can be edited inline; export/import them as JSON. The canvas preview shows each plugin's shape with the input port on top and output ports on the bottom.</p></div>
     <div class="btn-row"><button class="btn" id="pluginImport">Import Plugins</button><button class="btn" id="pluginExportAll">Export All</button><button class="btn primary" id="pluginNew">+ New Local Plugin</button></div></div>
     ${groupedPluginCardsHtml(state.plugins)}`;
   document.getElementById('pluginImport').addEventListener('click', () => openImportModal('plugins'));
@@ -623,8 +623,7 @@ function flowNodeOutputsFor(step) {
   return p.outputs?.length ? p.outputs : [{ number: 1, label: 'Continue' }];
 }
 function flowNodeThumbHeight(step) {
-  const outputs = flowNodeOutputsFor(step);
-  return Math.max(FLOW_NODE_H, 38 + outputs.length * 20 + 12);
+  return FLOW_NODE_H;
 }
 function flowLinksInner(def, nodes) {
   let out = '';
@@ -636,13 +635,13 @@ function flowLinksInner(def, nodes) {
     const outputs = flowNodeOutputsFor(a.step);
     const idx = outputs.findIndex((o) => Number(o.number) === Number(conn.from?.output));
     const outIdx = idx < 0 ? 0 : idx;
-    const x1 = a.x + FLOW_NODE_W;
-    const y1 = a.y + 25 + outIdx * 20;
-    const x2 = b.x;
-    const y2 = b.y + 38;
-    const dx = Math.max(45, Math.abs(x2 - x1) * 0.5);
+    const x1 = a.x + FLOW_NODE_W / 2 + (outIdx - (outputs.length - 1) / 2) * 14;
+    const y1 = a.y + flowNodeThumbHeight(a.step);
+    const x2 = b.x + FLOW_NODE_W / 2;
+    const y2 = b.y;
+    const dy = Math.max(36, Math.abs(y2 - y1) * 0.55);
     const outNum = Number(conn.from?.output) || 1;
-    out += `<path class="flow-link out-${esc(outNum)}" d="M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}"/>`;
+    out += `<path class="flow-link out-${esc(outNum)}" d="M ${x1} ${y1} C ${x1} ${y1 + dy}, ${x2} ${y2 - dy}, ${x2} ${y2}"/>`;
   }
   return out;
 }
@@ -662,8 +661,8 @@ function flowThumbnailHtml(def) {
     const nh = flowNodeThumbHeight(step);
     const title = esc(String(p?.name || step.pluginId || 'Unknown').slice(0, 27));
     const kind = esc(p?.kind || 'step');
-    const inputPort = p?.kind === 'start' ? '' : `<circle cx="${x}" cy="${y + 38}" r="5" class="thumb-port"/>`;
-    const outputPorts = outputs.map((o, idx) => `<circle cx="${x + FLOW_NODE_W}" cy="${y + 25 + idx * 20}" r="5" class="thumb-port out-${esc(o.number)}"/>`).join('');
+    const inputPort = p?.kind === 'start' ? '' : `<circle cx="${x + FLOW_NODE_W / 2}" cy="${y}" r="5" class="thumb-port"/>`;
+    const outputPorts = p?.kind === 'end' ? '' : outputs.map((o, idx) => `<circle cx="${x + FLOW_NODE_W / 2 + (idx - (outputs.length - 1) / 2) * 14}" cy="${y + nh}" r="5" class="thumb-port out-${esc(o.number)}"/>`).join('');
     return `<g class="thumb-node">
       <rect x="${x}" y="${y}" width="${FLOW_NODE_W}" height="${nh}" rx="9"/>
       <text x="${x + 14}" y="${y + 25}" class="thumb-title">${title}</text>

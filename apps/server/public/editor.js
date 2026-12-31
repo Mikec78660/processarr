@@ -1,13 +1,13 @@
 'use strict';
 
-const CATEGORY_ORDER = ['Flow', 'File', 'Utility', 'FFmpeg', 'Audio', 'Video', 'Subtitles', 'Metadata'];
+const CATEGORY_ORDER = ['Flow', 'File', 'Utility', 'FFmpeg', 'Audio', 'Video', 'Subtitles', 'HandBrake'];
 const CATEGORY_COLORS = {
   Flow: '#7c9ec6', File: '#39b37a', Utility: '#8d7ae6', FFmpeg: '#e0a43a',
-  Audio: '#3b9ddb', Video: '#4f86bd', Subtitles: '#df7d8b', Metadata: '#9fb2cb'
+  Audio: '#3b9ddb', Video: '#4f86bd', Subtitles: '#df7d8b', HandBrake: '#6fcf97'
 };
 const OUTPUT_COLORS = { 1: '#4f9ad9', 2: '#e0a43a', 3: '#a18aef', 4: '#df7d8b', 5: '#6fcf97' };
 const NODE_W = 230;
-const DEFAULT_NODE_H = 88;
+const DEFAULT_NODE_H = 96;
 const MIN_ZOOM = 0.35;
 const MAX_ZOOM = 2.1;
 
@@ -267,9 +267,10 @@ function clientToWorld(clientX, clientY) {
   return { x: (clientX - rect.left) / edState.zoom, y: (clientY - rect.top) / edState.zoom };
 }
 function connectionPath(a, b) {
-  const dx = Math.max(55, Math.abs(b.x - a.x) * 0.5);
+  // Inputs live on the top edge and outputs on the bottom edge, so links run vertically.
+  const dy = Math.max(46, Math.abs(b.y - a.y) * 0.55);
   const r = (n) => Math.round(n * 10) / 10;
-  return `M ${r(a.x)} ${r(a.y)} C ${r(a.x + dx)} ${r(a.y)}, ${r(b.x - dx)} ${r(b.y)}, ${r(b.x)} ${r(b.y)}`;
+  return `M ${r(a.x)} ${r(a.y)} C ${r(a.x)} ${r(a.y + dy)}, ${r(b.x)} ${r(b.y - dy)}, ${r(b.x)} ${r(b.y)}`;
 }
 function portCenter(portEl) {
   if (!portEl) return null;
@@ -348,7 +349,7 @@ function renderPaletteItems() {
       const rect = stageEl.getBoundingClientRect();
       const vp = viewportEl.getBoundingClientRect();
       const worldX = (vp.left + vp.width / 2 - rect.left) / edState.zoom - NODE_W / 2;
-      const worldY = (vp.top + vp.height / 2 - rect.top) / edState.zoom - 38;
+      const worldY = (vp.top + vp.height / 2 - rect.top) / edState.zoom - DEFAULT_NODE_H / 2;
       addStepAt(pluginId, worldX, worldY);
     });
   });
@@ -375,7 +376,7 @@ function nodeHtml(step, index) {
     <div class="ed-node-head"><span class="ed-node-title">${esc(plugin?.name || step.pluginId || 'Unknown plugin')}</span><span class="ed-node-kind ${esc(kind)}">${esc(kind)}</span></div>
     <div class="ed-node-desc" title="${attr(desc)}">${esc(desc.slice(0, 120))}</div>
     <div class="ed-node-meta" title="${attr(step.note || '')}">${esc(nodeMetaText(step, index, plugin))}</div>
-    <div class="ed-node-outputs">${showOutputs ? outputs.map((o, idx) => `<span class="ed-port out out-${esc(o.number)}" data-port="out" data-output="${esc(o.number)}" data-step-id="${attr(step.id)}" style="top:${25 + idx * 24}px" title="Output ${esc(o.number)}: ${esc(o.label || '')}">${esc(o.number)}</span>`).join('') : ''}</div>
+    <div class="ed-node-outputs">${showOutputs ? outputs.map((o) => `<span class="ed-port out out-${esc(o.number)}" data-port="out" data-output="${esc(o.number)}" data-step-id="${attr(step.id)}" title="Output ${esc(o.number)}: ${esc(o.label || '')}">${esc(o.number)}</span>`).join('') : ''}</div>
   </div>`;
 }
 
@@ -574,7 +575,7 @@ function bindViewportInteractions() {
     const plugin = pluginById(rawId.trim());
     if (!plugin) { showToast('That plugin is no longer available — refresh the library', 'error'); return; }
     const world = clientToWorld(e.clientX, e.clientY);
-    addStepAt(plugin.id, world.x - NODE_W / 2, world.y - 38);
+    addStepAt(plugin.id, world.x - NODE_W / 2, world.y - DEFAULT_NODE_H / 2);
   });
 }
 

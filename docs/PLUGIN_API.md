@@ -11,7 +11,7 @@ return {
   name: 'Log File',
   description: 'Logs the working file path and continues.',
   kind: 'step',                 // 'step' (default), 'start' or 'end'
-  category: 'Utility',          // Flow | File | Utility | FFmpeg | Audio | Video | Subtitles | Metadata
+  category: 'Utility',          // Flow | File | Utility | FFmpeg | Audio | Video | Subtitles | HandBrake
   inputs: [                     // 'settings' is accepted as an alias
     {
       name: 'prefix',           // required unique key
@@ -62,7 +62,7 @@ Step settings are merged with the plugin's declared defaults by `resolveInputs()
 - `number` values are coerced to numbers, invalid values fall back to the default or 0.
 - `required` inputs with an empty value throw before `run()` is called.
 
-The flow editor renders inputs from the plugin metadata automatically (text, number, checkbox, select options, textarea), and the live preview shows defaults and current values. Plugin modals/editors also show a **flow canvas node preview**: a rounded rectangle with an input port on the left and numbered output ports on the right, plus inputs/outputs/settings and code.
+The flow editor renders inputs from the plugin metadata automatically (text, number, checkbox, select options, textarea), and the live preview shows defaults and current values. Plugin modals/editors also show a **flow canvas node preview**: a rounded rectangle with an input port on the **top** and numbered output ports on the **bottom**, plus inputs/outputs/settings and code.
 
 ## Flow and plugin JSON export/import
 
