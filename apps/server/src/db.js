@@ -118,6 +118,13 @@ export class Store {
         );
       }
     }
+    // Remove built-in plugins that were replaced by a newer shipped catalog (local plugins stay untouched).
+    const currentBuiltinIds = new Set(getBuiltinPlugins().map((b) => b.id));
+    let removedBuiltins = 0;
+    for (const row of this.db.prepare('SELECT id FROM plugins WHERE builtin = 1').all()) {
+      if (!currentBuiltinIds.has(row.id)) { this.db.prepare('DELETE FROM plugins WHERE id = ?').run(row.id); removedBuiltins += 1; }
+    }
+    if (removedBuiltins > 0) this.bumpRevision();
     if (!this.getFlow('flow_basic_copy')) {
       const definition = {
         name: 'Basic copy to import folder',
