@@ -7,6 +7,7 @@ import { testAppConnection } from './arr.js';
 import { onboardApp } from './onboarding.js';
 import { reconcileProfileFeedback } from './reconciler.js';
 import { scanLibraries } from './scanner.js';
+import { fireUviEvent, maybeFireProgress, clearProgressTracking, uviSettings } from './notify.js';
 import {
   collectImportItems,
   exportPluginPayload, exportPluginsBundlePayload,
@@ -67,6 +68,12 @@ export function createServerApp({ config, store }) {
     if (body.reconcileIntervalSec !== undefined) store.setSetting('reconcileIntervalSec', String(Math.max(30, Number(body.reconcileIntervalSec) || 300)));
     if (body.importRoot !== undefined) store.setSetting('importRoot', String(body.importRoot || '/Media/processarr-import'));
     if (body.arrBlackholeRoot !== undefined) store.setSetting('arrBlackholeRoot', String(body.arrBlackholeRoot || '/Media/arr-blackhole'));
+    if (body.uviNotifyEnabled !== undefined) store.setSetting('uviNotifyEnabled', body.uviNotifyEnabled ? 'true' : 'false');
+    if (body.uviNotifyUrl !== undefined) store.setSetting('uviNotifyUrl', String(body.uviNotifyUrl || ''));
+    if (body.uviNotifyToken !== undefined && String(body.uviNotifyToken || '') !== '') store.setSetting('uviNotifyToken', String(body.uviNotifyToken));
+    if (body.uviNotifyWorkUrl !== undefined) store.setSetting('uviNotifyWorkUrl', String(body.uviNotifyWorkUrl || ''));
+    if (body.uviNotifyWorkToken !== undefined && String(body.uviNotifyWorkToken || '') !== '') store.setSetting('uviNotifyWorkToken', String(body.uviNotifyWorkToken));
+    if (body.uviNotifyProgress !== undefined) store.setSetting('uviNotifyProgress', body.uviNotifyProgress ? 'true' : 'false');
     store.bumpRevision();
     res.json({ ok: true, settings: store.publicSettings() });
   }));
@@ -319,6 +326,15 @@ export function createServerApp({ config, store }) {
     const nodeId = String(req.body?.nodeId || '');
     if (!store.getNode(nodeId)) return bad(res, 'Node not registered', 404);
     const job = store.claimNextJob(nodeId);
+    if (job) {
+      // Hand the node the Uvi notification config so flow plugins (Uvi Notify) can post
+      // custom messages; fire the lifecycle start announcement (fire-and-forget).
+      const s = uviSettings(store);
+      if (s.enabled && s.url) {
+        job.notify = { enabled: true, url: s.url, token: s.token, workUrl: s.workUrl, workToken: s.workToken };
+        fireUviEvent(store, 'start', job);
+      }
+    }
     res.json({ ok: true, job });
   }));
   app.post('/api/node/jobs/:id/progress', wrap(async (req, res) => {
@@ -327,6 +343,7 @@ export function createServerApp({ config, store }) {
     if (!job) return bad(res, 'Job not found', 404);
     if (req.body?.progress !== undefined) store.updateJobProgress(job.id, req.body.progress);
     if (req.body?.log) store.appendJobLog(job.id, req.body.log);
+    if (req.body?.progress !== undefined) maybeFireProgress(store, store.getJob(job.id));
     res.json({ ok: true });
   }));
   app.post('/api/node/jobs/:id/complete', wrap(async (req, res) => {
@@ -338,6 +355,8 @@ export function createServerApp({ config, store }) {
       finalPath: result.finalPath, finalSize: result.finalSize, bytesSaved: result.bytesSaved,
       durationMs: result.durationMs, logs: result.logs || job.logs, variables: result.variables
     });
+    clearProgressTracking(job.id);
+    fireUviEvent(store, 'complete', updated || job);
     res.json({ ok: true, job: updated });
   }));
   app.post('/api/node/jobs/:id/fail', wrap(async (req, res) => {
@@ -345,7 +364,18 @@ export function createServerApp({ config, store }) {
     const job = store.getJob(req.params.id);
     if (!job) return bad(res, 'Job not found', 404);
     const updated = store.failJob(job.id, req.body?.error || 'Job failed', req.body?.logs || job.logs, req.body?.durationMs || 0);
+    clearProgressTracking(job.id);
+    fireUviEvent(store, 'fail', updated || job);
     res.json({ ok: true, job: updated });
+  }));
+
+  app.post('/api/jobs/:id/requeue', wrap(async (req, res) => {
+    const job = store.getJob(req.params.id);
+    if (!job) return bad(res, 'Job not found', 404);
+    if (job.status !== 'failed') return bad(res, `Job is ${job.status}, only failed jobs can be requeued`, 409);
+    store.db.prepare(`UPDATE jobs SET status='queued', error=NULL, progress=0, node_id=NULL, started_at=NULL, completed_at=NULL WHERE id=?`).run(job.id);
+    clearProgressTracking(job.id);
+    res.json({ ok: true, job: store.getJob(job.id) });
   }));
 
   app.use('/api', (req, res) => res.status(404).json({ ok: false, error: 'API route not found' }));

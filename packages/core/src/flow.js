@@ -220,7 +220,7 @@ export function validateFlow(definition, plugins) {
  * one connection fired. An unconnected output (for example output 2 with no
  * outgoing edge) cleanly skips the job.
  */
-export async function runFlow({ flow: definition, plugins, filePath, librarySourcePath = '', libraryImportPath = '', library = null, app = null, variables = {}, ffmpegPath = '', ffprobePath = '', onProgress = () => {}, onLog = () => {} }) {
+export async function runFlow({ flow: definition, plugins, filePath, librarySourcePath = '', libraryImportPath = '', library = null, app = null, variables = {}, ffmpegPath = '', ffprobePath = '', jobId = '', notify = null, onProgress = () => {}, onLog = () => {} }) {
   const validation = validateFlow(definition, plugins);
   if (!validation.valid) throw new Error(`Invalid flow: ${validation.problems.join('; ')}`);
   const flow = validation.flow;
@@ -241,6 +241,8 @@ export async function runFlow({ flow: definition, plugins, filePath, librarySour
     ffmpegPath: ffmpegPath || process.env.PROCESSARR_FFMPEG || 'ffmpeg',
     ffprobePath: ffprobePath || process.env.PROCESSARR_FFPROBE || (ffmpegPath ? String(ffmpegPath).replace(/ffmpeg$/, 'ffprobe') : (process.env.PROCESSARR_FFMPEG ? String(process.env.PROCESSARR_FFMPEG).replace(/ffmpeg$/, 'ffprobe') : 'ffprobe')),
     variables: { ...(variables || {}) },
+    jobId,
+    notify,
     logs,
     tdarrPlugin: (key, inputs) => runTdarrPlugin(key, ctx, inputs),
     processarrPlugin: (key, inputs) => runTdarrPlugin(key, ctx, inputs),

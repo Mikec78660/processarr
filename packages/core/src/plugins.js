@@ -112,6 +112,28 @@ export const BUILTIN_ARR_IDENTITY_CODE = `return {
   }
 };`;
 
+export const BUILTIN_UVI_NOTIFY_CODE = `return {
+  name: 'Uvi Notify',
+  description: 'Sends a notification to the Uvi avatar API so Uvi can announce or act on this point in the flow. Place it on any connection — e.g. after Arr Media Identity for a titled start announcement, or on a review/error branch. Configure the Uvi URLs and token in Settings → Notifications.',
+  category: 'Flow',
+  kind: 'step',
+  inputs: [
+    { name: 'target', label: 'Uvi target', type: 'select', default: 'default', options: [
+      { value: 'default', label: 'Default Uvi (announcer)' },
+      { value: 'work', label: 'Uvi work instance (monitor)' }
+    ] },
+    { name: 'event', label: 'Event label', type: 'text', default: 'info', help: 'Short label for the event (e.g. started, completed, review, health-check-failed).' },
+    { name: 'message', label: 'Message template', type: 'text', default: '[ProcessArr] {{event}} — {{title}} (job {{jobId}}).', help: '{{variable}} placeholders are replaced from flow variables, plus title, library, file, jobId and event.' },
+    { name: 'speak', label: 'Speak aloud (TTS)', type: 'checkbox', default: true }
+  ],
+  outputs: [
+    { number: 1, label: 'Continue to next plugin' }
+  ],
+  async run(ctx, inputs) {
+    return await ctx.processarrPlugin('processarr/uviNotify', inputs);
+  }
+};`;
+
 export const BUILTIN_KEEP_STREAMS_CODE = `return {
   name: 'Keep Streams By Language (FFmpeg command)',
   description: 'Marks audio or subtitle streams for removal when their language is not allowed. Can also keep the media native language from origLang and remove commentary tracks. Pairs with FFmpeg Command Set Subtitle/Audio Streams and Execute.',
@@ -181,6 +203,7 @@ export const BUILTIN_PLUGINS = [
   { id: 'builtin-copy', slug: 'copy-to-folder', pluginName: 'copyToFolder', code: BUILTIN_COPY_CODE },
   { id: 'builtin-end', slug: 'end', pluginName: 'end', code: BUILTIN_END_CODE },
   { id: 'builtin-pa-arr-media-identity', slug: 'pa-arr-media-identity', pluginName: 'arrMediaIdentity', code: BUILTIN_ARR_IDENTITY_CODE },
+  { id: 'builtin-pa-uvi-notify', slug: 'pa-uvi-notify', pluginName: 'uviNotify', code: BUILTIN_UVI_NOTIFY_CODE },
   { id: 'builtin-pa-keep-streams-by-language', slug: 'pa-keep-streams-by-language', pluginName: 'keepStreamsByLanguage', code: BUILTIN_KEEP_STREAMS_CODE },
   { id: 'builtin-pa-lidarr-quality-profile', slug: 'pa-lidarr-quality-profile', pluginName: 'lidarrQualityProfileCheck', code: BUILTIN_LIDARR_QUALITY_CODE },
   { id: 'builtin-pa-convert-audio-profile', slug: 'pa-convert-audio-profile', pluginName: 'convertAudioProfileTarget', code: BUILTIN_CONVERT_AUDIO_PROFILE_CODE },

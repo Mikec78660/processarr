@@ -11,7 +11,13 @@ const SETTING_DEFAULTS = {
   reconcileIntervalSec: '300',
   importRoot: '/Media/processarr-import',
   arrBlackholeRoot: '/Media/arr-blackhole',
-  definitionRevision: '0'
+  definitionRevision: '0',
+  uviNotifyEnabled: 'false',
+  uviNotifyUrl: 'http://192.168.0.11:4820',
+  uviNotifyToken: '',
+  uviNotifyWorkUrl: 'http://192.168.0.11:4821',
+  uviNotifyWorkToken: '',
+  uviNotifyProgress: 'false'
 };
 
 export class Store {
@@ -588,7 +594,13 @@ export class Store {
       serverName: s.serverName, profileSyncEnabled: s.profileSyncEnabled === 'true' || s.profileSyncEnabled === true,
       scanIntervalSec: Number(s.scanIntervalSec) || 30, reconcileIntervalSec: Number(s.reconcileIntervalSec) || 300,
       importRoot: s.importRoot, arrBlackholeRoot: s.arrBlackholeRoot, definitionRevision: Number(s.definitionRevision) || 0,
-      nodePairToken: s.nodePairToken
+      nodePairToken: s.nodePairToken,
+      uviNotifyEnabled: s.uviNotifyEnabled === 'true' || s.uviNotifyEnabled === true,
+      uviNotifyUrl: s.uviNotifyUrl || '',
+      uviNotifyTokenSet: !!s.uviNotifyToken,
+      uviNotifyWorkUrl: s.uviNotifyWorkUrl || '',
+      uviNotifyWorkTokenSet: !!s.uviNotifyWorkToken,
+      uviNotifyProgress: s.uviNotifyProgress === 'true' || s.uviNotifyProgress === true
     };
   }
   close() { try { this.db.close(); } catch (e) {} }

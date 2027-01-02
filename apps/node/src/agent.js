@@ -258,6 +258,8 @@ export class NodeAgent {
       library,
       app,
       variables: job.variables || {},
+      jobId: job.id,
+      notify: job.notify || null,
       onProgress: (pct) => {
         entry.progress = pct;
         this.postProgress(job, entry).catch(() => {});

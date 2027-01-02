@@ -1490,6 +1490,45 @@ const HANDLERS = {
     ctx.log('Audio converted to ' + path.basename(out) + ' (' + fileSizeBytes(out) + ' bytes)');
     return { output: 1 };
   },
+  'processarr/uviNotify': async (ctx, inputs) => {
+    const cfg = ctx.notify || {};
+    if (!cfg.enabled || !cfg.url) {
+      ctx.log('Uvi Notify: notifications are disabled or unconfigured (Settings → Notifications) — skipping.');
+      return { output: 1 };
+    }
+    const target = String(inputs.target || 'default').toLowerCase();
+    const base = target === 'work' ? (cfg.workUrl || cfg.url) : cfg.url;
+    const token = target === 'work' ? (cfg.workToken || cfg.token) : cfg.token;
+    const vars = ctx.variables || {};
+    const title = vars.matchedTitle || vars.arrTitle || vars.lidarrTitle || vars.title || vars.artistName || path.basename(ctx.filePath || '');
+    const libName = (ctx.library && (ctx.library.name || ctx.library.label)) || '';
+    const values = {
+      ...vars,
+      title: String(title || ''),
+      library: libName,
+      file: ctx.filePath || '',
+      filePath: ctx.filePath || '',
+      jobId: ctx.jobId || '',
+      event: String(inputs.event || 'info')
+    };
+    const template = String(inputs.message || '[ProcessArr] {{event}} — {{title}} (job {{jobId}}).');
+    const message = template.replace(/\{\{\s*(\w+)\s*\}\}/g, (m, key) => (key in values ? String(values[key]) : m));
+    const speak = inputs.speak === undefined ? true : !!inputs.speak;
+    const headers = { 'Content-Type': 'application/json' };
+    if (token) headers.Authorization = `Bearer ${token}`;
+    try {
+      const res = await fetch(String(base).replace(/\/+$/, '') + '/v1/message', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ message, voice: speak }),
+        signal: AbortSignal.timeout(15000)
+      });
+      ctx.log('Uvi Notify (' + target + '): HTTP ' + res.status + ' — ' + message.slice(0, 120));
+    } catch (e) {
+      ctx.log('Uvi Notify (' + target + ') failed: ' + (e.cause?.message || e.message));
+    }
+    return { output: 1 };
+  },
   'processarr/ffmpegKeepStreamsByLanguage': async (ctx, inputs) => {
     const cmd = ensureCommand(ctx);
     const codecType = String(inputs.codecType || 'subtitle').toLowerCase();

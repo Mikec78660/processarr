@@ -763,12 +763,13 @@ function setNavActive() {
 
 async function renderSettingsTab() {
   await refreshBase();
-  const tabs = [['library', 'Library'], ['media', 'Media Management'], ['apps', 'Apps'], ['pair', 'Node Pairing'], ['system', 'System']];
+  const tabs = [['library', 'Library'], ['media', 'Media Management'], ['apps', 'Apps'], ['pair', 'Node Pairing'], ['notifications', 'Notifications'], ['system', 'System']];
   let body = '';
   if (state.settingsTab === 'library') body = settingsLibraryHtml();
   else if (state.settingsTab === 'media') body = settingsMediaHtml();
   else if (state.settingsTab === 'apps') body = settingsAppsHtml();
   else if (state.settingsTab === 'pair') body = settingsPairHtml();
+  else if (state.settingsTab === 'notifications') body = settingsNotificationsHtml();
   else body = settingsSystemHtml();
   view.innerHTML = `<div class="page-head"><div><h1>Settings</h1><p>ProcessArr follows the Arr apps' layout — Library first, then Media Management for libraries and flows.</p></div></div>
     <div class="settings-tabs">${tabs.map(([id, label]) => `<button data-settings-tab="${id}" class="${state.settingsTab === id ? 'active' : ''}">${label}</button>`).join('')}</div>
@@ -823,6 +824,21 @@ function settingsPairHtml() {
       <div class="small muted" style="margin-top:10px">Node WebUI settings include GPU selection, concurrent file limit, pause/resume, server connection, current work, node stats and logs — everything that used to live in the node YAML file.</div>
     </div></div>
     <div class="panel"><div class="panel-head"><h2>Nodes</h2><span class="muted small">revision ${esc(state.settings.definitionRevision)}</span></div><div class="panel-body tight">${nodesTableHtml(state.nodes, true)}</div></div>`;
+}
+function settingsNotificationsHtml() {
+  const s = state.settings;
+  return `<div class="hint-box"><strong>Uvi notifications</strong>: ProcessArr announces job lifecycle events to the Uvi avatar API. The default Uvi instance speaks start/completion/failure announcements aloud; the work instance can track jobs and announce progress milestones. The <em>Uvi Notify</em> flow plugin sends custom messages from any point in a flow.</div>
+    <div class="panel"><div class="panel-head"><h2>Uvi notifications</h2></div><div class="panel-body"><form id="notificationsForm">
+      <div class="form-grid">
+        <div class="field"><label class="check-row"><input type="checkbox" name="uviNotifyEnabled" ${s.uviNotifyEnabled ? 'checked' : ''}> <span>Enable Uvi notifications</span></label><div class="help">Fire start/completed/failed announcements for every job.</div></div>
+        <div class="field"><label class="check-row"><input type="checkbox" name="uviNotifyProgress" ${s.uviNotifyProgress ? 'checked' : ''}> <span>Progress milestones to work instance</span></label><div class="help">Announce 25/50/75% progress to the Uvi work instance while jobs run.</div></div>
+        <div class="field full"><label>Uvi API URL (default instance)</label><input type="text" name="uviNotifyUrl" value="${attr(s.uviNotifyUrl || '')}" placeholder="http://192.168.0.11:4820"><div class="help">Base URL of the Uvi API server that receives announcements.</div></div>
+        <div class="field full"><label>Uvi API token ${s.uviNotifyTokenSet ? '(stored)' : '(not set)'}</label><input type="password" name="uviNotifyToken" placeholder="${s.uviNotifyTokenSet ? 'leave blank to keep' : 'apiServerToken from the Uvi workspace config'}" autocomplete="new-password"><div class="help">Bearer token for the Uvi API (workspace config → apiServerToken).</div></div>
+        <div class="field full"><label>Uvi work instance URL</label><input type="text" name="uviNotifyWorkUrl" value="${attr(s.uviNotifyWorkUrl || '')}" placeholder="http://192.168.0.11:4821"><div class="help">Base URL of the Uvi work instance (monitor + progress announcements).</div></div>
+        <div class="field full"><label>Uvi work instance token ${s.uviNotifyWorkTokenSet ? '(stored)' : '(not set)'}</label><input type="password" name="uviNotifyWorkToken" placeholder="${s.uviNotifyWorkTokenSet ? 'leave blank to keep' : 'apiServerToken from the Uvi-work workspace config'}" autocomplete="new-password"><div class="help">Bearer token for the Uvi work instance API (separate from the default instance token).</div></div>
+      </div>
+      <div class="btn-row" style="margin-top:14px"><button type="submit" class="btn primary">Save Notification Settings</button></div>
+    </form></div></div>`;
 }
 function settingsSystemHtml() {
   const s = state.settings;
@@ -898,6 +914,22 @@ function bindSettingsHandlers() {
         importRoot: f.get('importRoot'), arrBlackholeRoot: f.get('arrBlackholeRoot')
       } });
       state.settings = res.settings; toast('System settings saved'); await refreshBase(); await renderSettingsTab();
+    } catch (e2) { toast(e2.message, 'error'); }
+  });
+  document.getElementById('notificationsForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const body = {
+      uviNotifyEnabled: f.get('uviNotifyEnabled') === 'on',
+      uviNotifyProgress: f.get('uviNotifyProgress') === 'on',
+      uviNotifyUrl: f.get('uviNotifyUrl'),
+      uviNotifyWorkUrl: f.get('uviNotifyWorkUrl')
+    };
+    if (f.get('uviNotifyToken')) body.uviNotifyToken = f.get('uviNotifyToken');
+    if (f.get('uviNotifyWorkToken')) body.uviNotifyWorkToken = f.get('uviNotifyWorkToken');
+    try {
+      const res = await api('/api/settings', { method: 'PATCH', body });
+      state.settings = res.settings; toast('Notification settings saved'); await refreshBase(); await renderSettingsTab();
     } catch (e2) { toast(e2.message, 'error'); }
   });
 }
