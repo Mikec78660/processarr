@@ -8,7 +8,7 @@
 import path from 'node:path';
 
 const MILESTONES = [25, 50, 75];
-const NOTIFY_TIMEOUT_MS = 15_000;
+const NOTIFY_TIMEOUT_MS = 45_000;
 // jobId -> highest progress milestone already announced (progress events only).
 const lastMilestones = new Map();
 
